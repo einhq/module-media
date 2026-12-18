@@ -145,6 +145,8 @@ export type VfsEventInput = {
   timestamp: number;
   /** Attr names an `updated` event changed. Absent on other event types and on older publishers. */
   changedAttrs?: string[];
+  /** Of `mode`, `uid`, `gid` and `acl`, those an `updated` event changed: who reads the node. Absent when none did. */
+  changedProps?: string[];
   /** The node's attrs as they were, on a `deleted` event only. */
   attrs?: Record<string, unknown>;
   /** Where the node was before, on a `moved` event only. */
