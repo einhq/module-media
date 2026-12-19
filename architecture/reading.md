@@ -9,7 +9,8 @@ for a media file with bytes and no `metadata/exif`, wherever it was written or m
 sent under a temporary name and renamed when done is read under its own), `media.file.content-changed` for one whose bytes are
 no longer those its metadata was read from (`sourceSha256`), `media.file.turned` for a video turned
 by hand once read, `media.file.removed` off the attrs a deleted file carried,
-`media.metadata.extracted` for a filled `exif` node, and `media.renditions.made` for the write of
+`media.metadata.extracted` for a filled `exif` node, on the write that set its `indexedAt` (a
+group, mode or access list changed with its album's reads nothing, and announces nothing), and `media.renditions.made` for the write of
 the renditions marker. Not media: a rendition (it carries `sourceId`), a file with no bytes, and
 anything under `/tmp`, `/etc`, `/var`, `/usr`, `/dev` or in a trash — a picture put in `/tmp` to
 search with would otherwise answer every search, and a trashed file waits to be restored or purged.

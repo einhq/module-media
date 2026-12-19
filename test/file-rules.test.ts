@@ -116,6 +116,19 @@ Deno.test('a filled exif node is the metadata read; one created empty, or under 
   assertEquals(await deriveFileEvents(event('exif', `${text}/metadata/exif`, 'updated'), textCtx, 100), []);
 });
 
+Deno.test('an exif node written to without setting indexedAt, its access say, is no metadata read', async () => {
+  const ctx = tree({ [IMG]: file('f1'), [`${IMG}/metadata/exif`]: exif() });
+  const exifEvent = (changedAttrs: string[], changedProps?: string[]): VfsEventInput => ({
+    ...event('exif', `${IMG}/metadata/exif`, 'updated'),
+    changedAttrs,
+    ...(changedProps ? { changedProps } : {}),
+  });
+
+  assertEquals(await deriveFileEvents(exifEvent([], ['gid', 'mode', 'acl']), ctx, 100), []);
+  assertEquals(await deriveFileEvents(exifEvent(['raw']), ctx, 100), []);
+  assertEquals(types(await deriveFileEvents(exifEvent(['raw', 'indexedAt']), ctx, 100)), [FILE_FACTS.metadataExtracted]);
+});
+
 Deno.test("a file's renditions are made on the write that marked them, and only then", async () => {
   const ctx = tree({
     [VID]: file('f1', { mimetype: 'video/mp4', renditionsFor: '0123456789abcdef', renditionsAt: '2026-11-05T22:00:00Z' }),

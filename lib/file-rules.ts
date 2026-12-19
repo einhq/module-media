@@ -465,7 +465,13 @@ export async function deriveFileEvents(event: VfsEventInput, ctx: FileRuleContex
 
 const factsOf = async (event: VfsEventInput, ctx: FileRuleContext, now: number): Promise<Omit<DomainEvent, 'id'>[]> => {
   if (!isMediaPath(event.path)) return [];
-  if (event.nodeType === 'exif') return event.type === 'deleted' ? [] : await deriveForExif(event.path, ctx, now);
+  if (event.nodeType === 'exif') {
+    if (event.type === 'deleted') return [];
+    // Only a write that set `indexedAt` read the file. Any other update of the exif node, such as
+    // its group, mode or access list changed with the album's, reads nothing and starts nothing.
+    if (event.type === 'updated' && event.changedAttrs !== undefined && !event.changedAttrs.includes('indexedAt')) return [];
+    return await deriveForExif(event.path, ctx, now);
+  }
   if (event.nodeType === 'directory') return event.type === 'moved' ? await deriveForDirectoryMove(event.path, ctx, now) : [];
   if (event.nodeType !== 'file') return [];
   if (event.type === 'deleted') return deriveForRemoval(event, now);
