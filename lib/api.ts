@@ -144,6 +144,7 @@ export type RestoreRequest = {
   fill: 'ns' | 'telea' | 'lama';
   blur?: 'focus' | 'motion';
   grain?: number;
+  colorize: boolean;
   at: string;
   failed?: string;
 };

@@ -38,6 +38,7 @@ Deno.test({
       'image.inpaint': step('image.inpaint', { filled: 120 }),
       'image.deblur': step('image.deblur', {}),
       'image.denoise': step('image.denoise', {}),
+      'image.colorize': step('image.colorize', {}),
       // The picture as it was given, as exiftool leaves the pixels.
       'image.copy_tags': async (raw) => {
         const body = raw as unknown as Body;
@@ -143,6 +144,18 @@ Deno.test({
       assertErrorContains(await client.exec(`${env} file-restore /library/scans/shaken.jpg --blur wobble`), '--blur is focus or motion');
     });
 
+    await t.step('a black-and-white picture is coloured last, shown the way up, and marked as made by a model', async () => {
+      calls.length = 0;
+      const answer = await restore('/library/scans/print.jpg --grain 0.5 --colorize');
+      const ops = restoring();
+      assertEquals(ops.map((c) => c.op), ['image.denoise', 'image.colorize']);
+      assertEquals(ops[1].read, 'image.denoise of 1');
+      assertEquals(ops[1].body.file.angle, 90);
+      assertEquals(answer.restoration.steps[1], { op: 'image.colorize', params: {}, producer: 'image.colorize-model' });
+      assertEquals(tagging()[0].body.digital_source_type, 'compositeWithTrainedAlgorithmicMedia');
+      await client.exec(`rm -r ${answer.path}`);
+    });
+
     await t.step('a mask given is filled instead of one found, and kept beside the copy', async () => {
       await client.exec('printf painted > /library/scans/painted.png');
       calls.length = 0;
@@ -180,7 +193,7 @@ Deno.test({
       assertEquals(answer.refused.map((r) => r.path), ['/library/scans/missing.jpg']);
       assertEquals(calls.length, 0);
       const request = (await vfs.get(ADMIN_ACCESS, '/library/scans/other.jpg')).attrs.restoreRequest as RestoreRequest;
-      assertEquals({ ...request, at: '' }, { unfade: true, dust: true, dark: false, fill: 'ns', grain: 0.3, at: '' });
+      assertEquals({ ...request, at: '' }, { unfade: true, dust: true, dark: false, fill: 'ns', grain: 0.3, colorize: false, at: '' });
       assertErrorContains(await client.exec(`${env} file-restore --queue --mask /library/scans/painted.png /library/scans/print.jpg`), 'restore it alone');
       assertErrorContains(await client.exec(`${env} file-restore --queue /library/scans/print.jpg`), 'nothing to do');
     });
