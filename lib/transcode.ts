@@ -50,6 +50,25 @@ export type AudioRendition = {
   sampleRate?: number;
 };
 
+/**
+ * Below this, a video gets no clipped rendition, such as its hover clip: the poster frame already
+ * is the whole video.
+ */
+export const MIN_CLIP_SECONDS = 2;
+
+/**
+ * The part of a video of `duration` seconds a clipped rendition takes: from where the poster frame
+ * is, when the frame at the configured `start` was blank. A clip begun at or past the end is empty
+ * but still has mp4 headers, so its size would read as success: one that would be begins at the
+ * start instead. An unknown duration takes the configured start.
+ */
+export const clipOf = (def: { start?: number; seconds?: number }, duration?: number, posterAt?: number): { start?: number; seconds?: number } => {
+  if (def.seconds === undefined) return {};
+  const start = Math.max(def.start ?? 0, Number.isFinite(posterAt) ? posterAt! : 0);
+  const pastEnd = duration !== undefined && duration > 0 && duration <= start + 2;
+  return { ...(start > 0 && !pastEnd ? { start } : {}), seconds: def.seconds };
+};
+
 type TranscodeOutcome =
   | { made: string; producer: string }
   | { refused: string };

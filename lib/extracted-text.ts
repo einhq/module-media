@@ -36,12 +36,7 @@ export const storeExtractedText = async (
     if (made.code !== 0) throw new Error(`cannot create ${path}: ${made.stderr.trim()}`);
   }
   // Through the VFS rather than a shell, so the text's spaces and newlines arrive as they are.
-  const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'w' });
-  try {
-    await handle.write(new TextEncoder().encode(text));
-  } finally {
-    await handle.close();
-  }
+  await cmd.sys.vfs.rewrite(cmd.access, path, () => text);
   if (Object.keys(attrs).length > 0) await cmd.sys.vfs.update(cmd.access, path, { attrs });
   return await storeCurrentContent(cmd, path, text, vectorAttrs, opts);
 };

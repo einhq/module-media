@@ -21,7 +21,7 @@ import { RENDITIONS_AT_ATTR, RENDITIONS_FOR_ATTR, renditionSignature, TRANSCODE_
 import { generateImageLadder, type ImageLadderTarget } from '@media/image-ladder';
 import { type Dims, pictureDims } from '@media/orientation';
 import { type StoryboardSpec, writeStoryboard } from '@media/storyboard';
-import { type AudioRendition, type VideoRendition, writeTranscode } from '@media/transcode';
+import { type AudioRendition, clipOf, MIN_CLIP_SECONDS, type VideoRendition, writeTranscode } from '@media/transcode';
 import { reportUnwritable } from '@media/writable';
 
 type MediaType = 'image' | 'video' | 'audio' | 'document';
@@ -94,12 +94,6 @@ const DERIVATIVE_CLASSES: DerivativeClass[] = ['still', 'transcode', 'preview', 
  * that short has no place a frame would help find.
  */
 const MIN_STORYBOARD_SECONDS = 4;
-
-/**
- * Below this, a video gets no clipped rendition, such as its hover clip: the poster frame already
- * is the whole video.
- */
-const MIN_CLIP_SECONDS = 2;
 
 /**
  * Whether a source of `duration` seconds is too short for the target, which it is then never owed.
@@ -446,6 +440,11 @@ const generateDerivatives = async (cmd: Command): CmdReturn => {
 
     if (target.kind === 'video') {
       const videoDef = table.video[target.role];
+      // Nothing to preview: the poster frame already is the whole video, which is then owed no clip.
+      if (tooShort(table, target, duration)) {
+        if (verbose) await cmd.writeLn(`${outputPath} skipped: source is ${duration}s, shorter than a preview`);
+        continue;
+      }
       rendition = {
         kind: 'video',
         outputPath,
@@ -455,29 +454,8 @@ const generateDerivatives = async (cmd: Command): CmdReturn => {
         preset: videoDef.preset,
         audioBitrate: videoDef.audioBitrate,
         mute: videoDef.mute,
+        ...clipOf(videoDef, duration, Number(fileAttrs[POSTER_AT_ATTR])),
       };
-
-      // A clipped rendition against a video shorter than the clip. `duration` is the
-      // promoted attr, absent on anything indexed before it existed — in which case fall
-      // through with the configured start, the same >=1s the poster frame already assumes.
-      if (videoDef.seconds !== undefined) {
-        const known = Number.isFinite(duration) && duration > 0;
-        // Where the poster frame is, when the frame at the configured start was blank.
-        const posterAt = Number(fileAttrs[POSTER_AT_ATTR]);
-        let start = Math.max(videoDef.start ?? 0, Number.isFinite(posterAt) ? posterAt : 0);
-
-        // Nothing to preview: the poster frame already is the whole video, which is then owed no clip.
-        if (tooShort(table, target, duration)) {
-          if (verbose) await cmd.writeLn(`${outputPath} skipped: source is ${duration}s, shorter than a preview`);
-          continue;
-        }
-        // Seeking past (or almost past) the end yields an empty clip that still has mp4
-        // headers, so `size > 0` would read as success and never be retried.
-        if (known && duration <= start + 2) start = 0;
-
-        if (start > 0) rendition.start = start;
-        rendition.seconds = videoDef.seconds;
-      }
     } else {
       const audioDef = table.audio[target.role];
       rendition = { kind: 'audio', outputPath, bitrate: audioDef.bitrate, sampleRate: audioDef.sampleRate };

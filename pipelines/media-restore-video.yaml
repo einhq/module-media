@@ -1,0 +1,26 @@
+# Lessen the noise of a video someone asked to, or steady it, in the media pool: `file-restore --queue`
+# keeps the steps on the video as `restoreRequest`, whose write is this fact.
+#
+# Of the transcode kind and as heavy, since that is what it is: the whole video decoded and encoded
+# in EMS, then its renditions. An hour of tape takes about as long as it plays, which on the kind of
+# the pictures' restorations would hold the models slot from everything else that waits for it.
+name: media-restore-video
+description: Restore a video someone asked to, into a version beside it
+
+trigger:
+  on: media.restore.requested
+  match:
+    mimetype: video/*
+
+steps:
+  file-restore:
+    command: file-restore --requested $NODE_PATH
+    description: The restoration asked for, into a version beside the video
+    pool: media
+    kind: transcode
+    requires:
+      cpu: 2
+
+options:
+  maxAttempts: 3
+  priority: 30

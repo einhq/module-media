@@ -6,5 +6,5 @@
 # reads, decodes and encodes the media:
 ingest ops=media.probe                                                           # a file's metadata (EMS reads it) and its hash       (priority 100)
 stills reserve ops=image.renditions,video.poster,audio.waveform,video.storyboard # pictures of every media file, a video's storyboard  (priority 60)
-transcode reserve ops=video.transcode,audio.transcode                            # a video's or recording's web rendition, two slots   (priority 10)
+transcode reserve ops=video.transcode,audio.transcode,video.poster               # a video's or recording's web rendition, a video restored, two slots (priority 10, a restoration 30)
 fingerprint reserve ops=fingerprint.compute                                      # the prints that find copies                         (priority 30)

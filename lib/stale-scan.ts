@@ -66,7 +66,10 @@ type StaleScanResult = {
   limited: boolean;
 };
 
-/** Run `queries` in turn, announcing a fact for each file they find that is not passed over. */
+/**
+ * Run `queries` in turn, announcing a fact for each file they find that is not passed over. A
+ * terminating signal ends the run at the file it has come to, as when its heal is stopped.
+ */
 export const scanStale = async (cmd: Command, scan: StaleScan, queries: StaleQuery[]): Promise<StaleScanResult> => {
   const roots = await processingRoots(cmd.sys.vfs);
   const result: StaleScanResult = { examined: 0, announced: [], limited: false };
@@ -119,6 +122,7 @@ export const scanStale = async (cmd: Command, scan: StaleScan, queries: StaleQue
           limit: PAGE,
         });
         for (const hit of page) {
+          if (cmd.interrupted) return result;
           const data = query.data(hit.node.attrs);
           if (data !== undefined && !await consider(hit.absPath, hit.node, data, query)) return result;
         }

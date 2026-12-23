@@ -2,21 +2,37 @@
 import { basename, resolve } from '@std/path';
 import type { CmdReturn, Command } from '@ein/client';
 import { collectUnknownFlags, type Node, parseArgs, readRenditionTable, reportUnknownFlags, shq, STEP_EXIT_TEMPORARY, verifyAccess } from '@ein/client';
-import { imageFileName, imageRolesOf } from '@ein/api';
-import { colorize, copyTags, deblur, denoise, findDefects, inpaint, type PictureEdit, renditions, type RestoreCallOptions, stepExitCode, unfade } from '@ems/client';
+import { imageFileName, imageRolesOf, videoFileName } from '@ein/api';
+import {
+  colorize,
+  copyTags,
+  deblur,
+  denoise,
+  findDefects,
+  inpaint,
+  type PictureEdit,
+  renditions,
+  type RestoreCallOptions,
+  stepExitCode,
+  transcodeVideo,
+  unfade,
+  upscale,
+} from '@ems/client';
 import type { FileRestoreAnswer, FileRestoreQueueAnswer, Restoration, RestorationStep, RestoreRequest } from '@media/api';
 import { RESTORABLE } from '@media/damage';
 import { generateImageLadder } from '@media/image-ladder';
-import { normalizeAngle, normalizeMirror, pictureDims } from '@media/orientation';
+import { isAnamorphic, normalizeAngle, normalizeMirror, pictureDims, sarForRaster } from '@media/orientation';
 import { removeNode, sweepStaleTemps, syncNonEmpty } from '@media/staged-output';
+import { clipOf, MIN_CLIP_SECONDS, writeTranscode } from '@media/transcode';
 
 /**
  * Restore a photo: a copy of it with faded colours brought back (`--unfade`, EMS `image.unfade`),
  * dust and scratches found and filled (`--dust`, `image.defects` then `image.inpaint`), blur taken
  * out (`--blur focus` for a picture out of focus, `--blur motion` for a shaken camera,
- * `image.deblur`), grain lessened (`--grain`, `image.denoise`) and a black-and-white picture given
- * colours a model guesses (`--colorize`, `image.colorize`), in that order, each step reading what
- * the one before wrote. The copy is a version of the file, `<file>/versions/restored-<n>.png` (`.tif` for a TIFF,
+ * `image.deblur`), grain lessened (`--grain`, `image.denoise`), a black-and-white picture given
+ * colours a model guesses (`--colorize`, `image.colorize`) and a small one made 2 or 4 times as wide
+ * and high (`--enlarge`, `image.upscale`), in that order, each step reading what the one before
+ * wrote. The copy is a version of the file, `<file>/versions/restored-<n>.png` (`.tif` for a TIFF,
  * at its depth), frozen on the disk tier, with renditions of its own and a `restoration` attr
  * naming the steps and the models that answered. The file itself is never written.
  *
@@ -28,14 +44,21 @@ import { removeNode, sweepStaleTemps, syncNonEmpty } from '@media/staged-output'
  *
  * The copy carries the file's metadata (`image.copy_tags`): its date, camera, place and colour
  * profile, an XMP history naming the steps, and an IPTC digital source type saying how it was made:
- * by a trained model painting it (`--fill lama`) or enhanced by algorithm.
+ * by a trained model painting it (`--fill lama`, `--colorize`, `--enlarge`) or enhanced by algorithm.
  *
  * EMS reads the picture as stored, so the version is too: it takes the file's turn (`angle`,
  * `mirror`) to be shown upright, and carries it as its EXIF orientation. A person waits for it, so
  * the steps go ahead of batch work.
  *
- * `--queue` restores any number of pictures in the media pool instead, nobody waiting: it keeps the
- * steps on each picture the caller may edit as `restoreRequest`, whose write starts `media-restore`,
+ * A video, such as a digitised tape or 8 mm film, has two steps of its own, run as one encode by EMS
+ * (`video.transcode`): `--grain` lessens the noise of a tape or the grain of a film, and `--steady`
+ * takes the shake out, cutting off up to a tenth of the picture's width and height to do so. Fields
+ * left interlaced are woven into whole frames on the way. The version is `restored-<n>.mp4`, AV1 at
+ * the video's own size, already turned upright, with a poster, a web copy and a hover clip of its own.
+ *
+ * `--queue` restores any number of files in the media pool instead, nobody waiting: it keeps the
+ * steps on each file the caller may edit as `restoreRequest`, whose write starts `media-restore`, or
+ * `media-restore-video` for a video,
  * which runs `--requested` on it: the steps kept, behind interactive work, and the request cleared
  * once the version is written. A request that fails for another reason than EMS's moment keeps
  * `failed`, the reason, and is not run again until it is asked for anew.
@@ -43,6 +66,11 @@ import { removeNode, sweepStaleTemps, syncNonEmpty } from '@media/staged-output'
 
 const TEMP_PREFIX = '.tmprestore-';
 const MARKS_EDGE = 1600;
+/** The longest side EMS enlarges (`image.upscale`). */
+const ENLARGE_MAX_SIDE = 2048;
+/** A restored video's AV1 quality and sound, finer than a web rendition's: it is kept, and its renditions are made from it. */
+const VIDEO_QUALITY = 22;
+const VIDEO_AUDIO_BITRATE = '192k';
 
 /** The bytes of the file at `from` written into the one at `to`. */
 const copyContent = async (cmd: Command, from: string, to: string): Promise<void> => {
@@ -70,11 +98,33 @@ const nextName = async (cmd: Command, dir: string, ext: string): Promise<string>
 };
 
 /** The steps a restoration runs, from the flags or from a queued request. */
-type Steps = { unfade: boolean; dust: boolean; dark: boolean; fill: 'ns' | 'telea' | 'lama'; blur?: 'focus' | 'motion'; grain?: number; colorize: boolean; mask?: string };
+type Steps = {
+  unfade: boolean;
+  dust: boolean;
+  dark: boolean;
+  fill: 'ns' | 'telea' | 'lama';
+  blur?: 'focus' | 'motion';
+  grain?: number;
+  steady: boolean;
+  colorize: boolean;
+  enlarge?: 2 | 4;
+  mask?: string;
+};
 
 /** The steps asked for, or why they cannot run. */
 const stepsOf = (
-  asked: { unfade?: unknown; dust?: unknown; dark?: unknown; fill?: unknown; blur?: unknown; grain?: unknown; colorize?: unknown; mask?: string },
+  asked: {
+    unfade?: unknown;
+    dust?: unknown;
+    dark?: unknown;
+    fill?: unknown;
+    blur?: unknown;
+    grain?: unknown;
+    steady?: unknown;
+    colorize?: unknown;
+    enlarge?: unknown;
+    mask?: string;
+  },
 ): Steps | string => {
   const fill = asked.fill ?? 'ns';
   if (fill !== 'ns' && fill !== 'telea' && fill !== 'lama') return `--fill is ns, telea or lama, not ${fill}`;
@@ -85,8 +135,10 @@ const stepsOf = (
   if (grain !== undefined && !(grain > 0 && grain <= 1)) return `--grain is a strength above 0 and at most 1, not ${asked.grain}`;
   const blur = asked.blur === undefined ? undefined : asked.blur;
   if (blur !== undefined && blur !== 'focus' && blur !== 'motion') return `--blur is focus or motion, not ${blur}`;
-  if (!asked.unfade && !asked.dust && !asked.mask && blur === undefined && grain === undefined && !asked.colorize) {
-    return 'nothing to do: name --unfade, --dust, --mask, --blur, --grain or --colorize';
+  const enlarge = asked.enlarge === undefined ? undefined : Number(asked.enlarge);
+  if (enlarge !== undefined && enlarge !== 2 && enlarge !== 4) return `--enlarge is 2 or 4, not ${asked.enlarge}`;
+  if (!asked.unfade && !asked.dust && !asked.mask && blur === undefined && grain === undefined && !asked.steady && !asked.colorize && enlarge === undefined) {
+    return 'nothing to do: name --unfade, --dust, --mask, --blur, --grain, --steady, --colorize or --enlarge';
   }
   return {
     unfade: Boolean(asked.unfade),
@@ -95,27 +147,44 @@ const stepsOf = (
     fill,
     ...(blur !== undefined ? { blur } : {}),
     ...(grain !== undefined ? { grain } : {}),
+    steady: Boolean(asked.steady),
     colorize: Boolean(asked.colorize),
+    ...(enlarge !== undefined ? { enlarge } : {}),
     ...(asked.mask ? { mask: asked.mask } : {}),
   };
 };
 
-/** The picture at `path`, or why the caller cannot restore it. */
-const restorable = async (cmd: Command, path: string): Promise<Node | string> => {
+const isVideo = (node: Node): boolean => String(node.attrs.mimetype ?? '').startsWith('video/');
+
+/** Whether `steps` name one a video has none of. */
+const picturesOnly = (steps: Steps): boolean =>
+  steps.unfade || steps.dust || steps.blur !== undefined || steps.colorize || steps.enlarge !== undefined || steps.mask !== undefined;
+
+/** The picture or video at `path`, or why the caller cannot restore it, by these steps when they are named. */
+const restorable = async (cmd: Command, path: string, steps?: Steps): Promise<Node | string> => {
   const node = await cmd.sys.vfs.get(cmd.access, path).catch(() => undefined);
   if (!node) return `${path}: file not found or unreadable`;
   if (node.type !== 'file') return `${path}: not a file node (is ${node.type})`;
   if (node.attrs.sourceId) return `${path}: a rendition or version; restore the file it belongs to`;
   const mimetype = typeof node.attrs.mimetype === 'string' ? node.attrs.mimetype : '';
-  if (!RESTORABLE.has(mimetype)) return `${path}: ${mimetype || 'no mimetype'} cannot be restored; only JPEG, PNG, TIFF, WebP and BMP pictures`;
+  const video = isVideo(node);
+  if (!video && !RESTORABLE.has(mimetype)) {
+    return `${path}: ${mimetype || 'no mimetype'} cannot be restored; only JPEG, PNG, TIFF, WebP and BMP pictures, and videos`;
+  }
+  if (steps && video && picturesOnly(steps)) return `${path}: a video; only --grain and --steady restore one`;
+  if (steps?.steady && !video) return `${path}: a picture; --steady is for videos`;
   // Asked before EMS is, so a refused write never spends its work (ein/core#535).
   if (!verifyAccess(cmd.access, node.props, 'w')) return `${path}: permission denied`;
+  const [width, height] = [Number(node.attrs.width), Number(node.attrs.height)];
+  if (steps?.enlarge && Math.max(width, height) > ENLARGE_MAX_SIDE) {
+    return `${path}: ${width} × ${height} pixels is large already; only a picture of at most ${ENLARGE_MAX_SIDE} a side is enlarged`;
+  }
   return node;
 };
 
 /** The steps run over the picture `node` at `inputPath` into a new version beside it; what was written. */
 const restoreFile = async (cmd: Command, inputPath: string, node: Node, steps: Steps, call: RestoreCallOptions, verbose: boolean): Promise<FileRestoreAnswer> => {
-  const { fill, blur, grain, mask: given } = steps;
+  const { fill, blur, grain, enlarge, mask: given } = steps;
   const format = node.attrs.mimetype === 'image/tiff' ? 'tiff' : 'png';
   const ext = format === 'tiff' ? 'tif' : 'png';
   const angle = normalizeAngle(node.attrs.angle);
@@ -141,11 +210,15 @@ const restoreFile = async (cmd: Command, inputPath: string, node: Node, steps: S
     blur !== undefined && 'blur',
     grain !== undefined && 'grain',
     steps.colorize && 'colorize',
+    enlarge !== undefined && 'enlarge',
   ].filter((step): step is string => Boolean(step));
   const done: RestorationStep[] = [];
   let source = inputPath;
   let mask: string | undefined;
   let marked: number | undefined;
+  // The version's own size: the file's, until it is enlarged.
+  let width = Number(node.attrs.width) || undefined;
+  let height = Number(node.attrs.height) || undefined;
   try {
     for (const step of plan) {
       const output = await stage(`${step}.${ext}`, false);
@@ -172,6 +245,10 @@ const restoreFile = async (cmd: Command, inputPath: string, node: Node, steps: S
       } else if (step === 'colorize') {
         const made = await colorize(cmd, source, { output, format, angle }, call);
         done.push({ op: 'image.colorize', params: {}, producer: made.producer });
+      } else if (step === 'enlarge') {
+        const made = await upscale(cmd, source, { output, format, scale: enlarge }, call);
+        ({ width, height } = made);
+        done.push({ op: 'image.upscale', params: { scale: enlarge }, producer: made.producer });
       } else {
         const made = await denoise(cmd, source, { output, format, strength: grain }, call);
         done.push({ op: 'image.denoise', params: { strength: grain }, producer: made.producer });
@@ -190,7 +267,7 @@ const restoreFile = async (cmd: Command, inputPath: string, node: Node, steps: S
       parameters: `${step.op} ${JSON.stringify(step.params)}`,
       changed: '/',
     }));
-    const generative = done.some((step) => step.op === 'image.colorize' || (step.op === 'image.inpaint' && step.params.method === 'lama'));
+    const generative = done.some((step) => step.op === 'image.colorize' || step.op === 'image.upscale' || (step.op === 'image.inpaint' && step.params.method === 'lama'));
     await copyTags(cmd, source, {
       source: inputPath,
       output: tagged,
@@ -207,7 +284,6 @@ const restoreFile = async (cmd: Command, inputPath: string, node: Node, steps: S
     await cmd.sys.vfs.rename(cmd.access, dir, basename(source), dir, name, { failIfExists: true });
     temps.splice(temps.indexOf(source), 1);
     const restoration: Restoration = { steps: done, at, ...(marked !== undefined ? { marked } : {}) };
-    const { width, height } = node.attrs;
     await cmd.sys.vfs.update(cmd.access, path, {
       attrs: { sourceId: node.id, frozen: true, restoration, angle, mirror, ...(width ? { width } : {}), ...(height ? { height } : {}) },
     });
@@ -233,7 +309,7 @@ const restoreFile = async (cmd: Command, inputPath: string, node: Node, steps: S
 
     // The version's own renditions, so a page shows it as it shows the file.
     const { table } = await readRenditionTable(cmd.sys.vfs);
-    const picture = Number(width) > 0 && Number(height) > 0 ? pictureDims(Number(width), Number(height), angle, undefined) : undefined;
+    const picture = width && height ? pictureDims(width, height, angle, undefined) : undefined;
     await cmd.execute(`mkdir -p --under ${shq(path)} ${shq(`${path}/thumbnails`)}`);
     await generateImageLadder(
       cmd,
@@ -256,13 +332,111 @@ const restoreFile = async (cmd: Command, inputPath: string, node: Node, steps: S
   }
 };
 
-/** Each picture's steps kept as its `restoreRequest`, for `media-restore` to run. */
+/** The video `node` at `inputPath` encoded into a new version beside it by these steps; what was written. */
+const restoreVideo = async (cmd: Command, inputPath: string, node: Node, steps: Steps, call: RestoreCallOptions, verbose: boolean): Promise<FileRestoreAnswer> => {
+  const { grain, steady } = steps;
+  const mimetype = String(node.attrs.mimetype);
+  const angle = normalizeAngle(node.attrs.angle);
+
+  await cmd.sys.vfs.ensure(cmd.access, 'directory', inputPath, 'versions', { props: { mode: 0o770 } });
+  const dir = `${inputPath}/versions`;
+  await sweepStaleTemps(cmd, dir, TEMP_PREFIX);
+  const temp = `${TEMP_PREFIX}${crypto.randomUUID()}.mp4`;
+  const staged = `${dir}/${temp}`;
+  await cmd.sys.vfs.create(cmd.access, 'file', dir, temp, { props: { tier: 'disk' }, attrs: { sourceId: node.id } });
+  try {
+    const params = { deinterlace: 'auto' as const, ...(grain !== undefined ? { denoise: grain } : {}), ...(steady ? { steady } : {}) };
+    const made = await transcodeVideo(cmd, inputPath, {
+      output: staged,
+      angle,
+      mirror: normalizeMirror(node.attrs.mirror),
+      mimetype,
+      quality: VIDEO_QUALITY,
+      audioBitrate: VIDEO_AUDIO_BITRATE,
+      ...params,
+      ...(typeof node.attrs.codec === 'string' && node.attrs.codec ? { sourceCodec: node.attrs.codec } : {}),
+    }, call.onProgress ? { onProgress: call.onProgress } : {});
+    await syncNonEmpty(cmd, staged, 'video.transcode');
+    if (verbose) await cmd.writeLn('video.transcode done');
+
+    const restoration: Restoration = { steps: [{ op: 'video.transcode', params, producer: made.producer }], at: new Date().toISOString() };
+    // The pixels keep their shape, which a tape's are seldom square in, and a turn lays them on their side.
+    const size = made.width && made.height ? { width: made.width, height: made.height } : undefined;
+    const [width, height] = [Number(node.attrs.width), Number(node.attrs.height)];
+    const sar = size && width > 0 && height > 0 ? sarForRaster(pictureDims(width, height, angle, node.attrs.sar), size) : undefined;
+    await cmd.sys.vfs.update(cmd.access, staged, {
+      attrs: {
+        mimetype: 'video/mp4',
+        frozen: true,
+        restoration,
+        ...(size ?? {}),
+        ...(isAnamorphic(sar) ? { sar } : {}),
+        ...(made.duration ? { duration: made.duration } : {}),
+        ...(made.videoCodec ? { codec: made.videoCodec } : {}),
+      },
+    });
+    // Named only once its renditions are there: a run that fails before leaves no half-made version for the next to add to.
+    await videoRenditions(cmd, staged, await cmd.sys.vfs.get(cmd.access, staged), verbose);
+    const name = await nextName(cmd, dir, 'mp4');
+    await cmd.sys.vfs.rename(cmd.access, dir, temp, dir, name, { failIfExists: true });
+    return { path: `${dir}/${name}`, name, restoration };
+  } finally {
+    await removeNode(cmd, staged, dir);
+  }
+};
+
+/**
+ * A restored video's own renditions: its poster, what the player plays and its hover clip, so a page
+ * shows it as it shows the file. The storyboard is the file's, whose frames are at the same seconds.
+ */
+const videoRenditions = async (cmd: Command, path: string, version: Node, verbose: boolean): Promise<void> => {
+  const { table } = await readRenditionTable(cmd.sys.vfs);
+  const { width, height, sar, duration } = version.attrs as { width?: number; height?: number; sar?: number; duration?: number };
+  const thumbnails = `${path}/thumbnails`;
+  await cmd.execute(`mkdir -p --under ${shq(path)} ${shq(thumbnails)}`);
+  const source = { path, id: version.id, mimetype: 'video/mp4', angle: 0, mirror: false };
+  const { posterAt } = await generateImageLadder(
+    cmd,
+    source,
+    imageRolesOf(table, 'video', width && height ? pictureDims(width, height, 0, sar) : undefined).map((role) => {
+      const { width, height, fit, quality } = table.image[role];
+      return { outputPath: `${thumbnails}/${imageFileName(table.image[role])}`, width, height, fit, quality };
+    }),
+  );
+  for (const [role, def] of Object.entries(table.video)) {
+    if (def.seconds !== undefined && duration !== undefined && duration < MIN_CLIP_SECONDS) continue;
+    const outcome = await writeTranscode(cmd, { ...source, codec: 'av1' }, {
+      kind: 'video',
+      outputPath: `${thumbnails}/${videoFileName(def)}`,
+      width: def.width,
+      height: def.height,
+      crf: def.crf,
+      preset: def.preset,
+      audioBitrate: def.audioBitrate,
+      mute: def.mute,
+      ...clipOf(def, duration, posterAt),
+    });
+    if ('refused' in outcome) throw new Error(`${role}: ${outcome.refused}`);
+    if (verbose) await cmd.writeLn(`${role} done`);
+  }
+};
+
+const restore: typeof restoreFile = (cmd, inputPath, node, ...rest) => (isVideo(node) ? restoreVideo : restoreFile)(cmd, inputPath, node, ...rest);
+
+/** Each file's steps kept as its `restoreRequest`, for `media-restore` or `media-restore-video` to run. */
 const queue = async (cmd: Command, paths: string[], steps: Steps): Promise<FileRestoreQueueAnswer> => {
-  const { mask: _, blur, grain, ...rest } = steps;
-  const request: RestoreRequest = { ...rest, ...(blur !== undefined ? { blur } : {}), ...(grain !== undefined ? { grain } : {}), at: new Date().toISOString() };
+  const { mask: _, blur, grain, steady, enlarge, ...rest } = steps;
+  const request: RestoreRequest = {
+    ...rest,
+    ...(blur !== undefined ? { blur } : {}),
+    ...(grain !== undefined ? { grain } : {}),
+    ...(steady ? { steady } : {}),
+    ...(enlarge !== undefined ? { enlarge } : {}),
+    at: new Date().toISOString(),
+  };
   const answer: FileRestoreQueueAnswer = { queued: [], refused: [] };
   for (const path of paths) {
-    const node = await restorable(cmd, path);
+    const node = await restorable(cmd, path, steps);
     if (typeof node === 'string') {
       answer.refused.push({ path, reason: node });
       continue;
@@ -280,8 +454,8 @@ const queue = async (cmd: Command, paths: string[], steps: Steps): Promise<FileR
 const fileRestore = async (cmd: Command): CmdReturn => {
   const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
-    boolean: ['unfade', 'dust', 'dark', 'colorize', 'verbose', 'queue', 'requested'],
-    string: ['fill', 'blur', 'grain', 'mask'],
+    boolean: ['unfade', 'dust', 'dark', 'steady', 'colorize', 'verbose', 'queue', 'requested'],
+    string: ['fill', 'blur', 'grain', 'enlarge', 'mask'],
     alias: { v: 'verbose' },
     unknown: collectUnknownFlags(unknown),
   });
@@ -296,7 +470,7 @@ const fileRestore = async (cmd: Command): CmdReturn => {
   if (flags.queue && flags.requested) return await fail('--queue asks and --requested runs what was asked: name one');
 
   if (flags.requested) {
-    if (paths.length > 1) return await fail('--requested runs one picture');
+    if (paths.length > 1) return await fail('--requested runs one file');
     const node = await restorable(cmd, paths[0]);
     if (typeof node === 'string') return await fail(node);
     const request = node.attrs.restoreRequest as RestoreRequest | null | undefined;
@@ -304,10 +478,11 @@ const fileRestore = async (cmd: Command): CmdReturn => {
       if (verbose) await cmd.writeLn(`${paths[0]}: no restoration asked for`);
       return 0;
     }
-    const steps = stepsOf(request);
+    // Every request names a fill, which only dust and scratches have a use for.
+    const steps = stepsOf({ ...request, fill: request.dust ? request.fill : undefined });
     try {
       if (typeof steps === 'string') throw new Error(steps);
-      const answer = await restoreFile(cmd, paths[0], node, steps, verbose ? { onProgress: async (phase) => await cmd.writeLn(`  ${phase}`) } : {}, verbose);
+      const answer = await restore(cmd, paths[0], node, steps, verbose ? { onProgress: async (phase) => await cmd.writeLn(`  ${phase}`) } : {}, verbose);
       // Only the request this run answered: one asked anew meanwhile is left for its own run.
       const now = (await cmd.sys.vfs.get(cmd.access, paths[0])).attrs.restoreRequest as RestoreRequest | null | undefined;
       if (now?.at === request.at) await cmd.sys.vfs.update(cmd.access, paths[0], { attrs: { restoreRequest: null } });
@@ -332,7 +507,9 @@ const fileRestore = async (cmd: Command): CmdReturn => {
     fill: flags.fill,
     blur: flags.blur,
     grain: flags.grain,
+    steady: flags.steady,
     colorize: flags.colorize,
+    enlarge: flags.enlarge,
     mask: given,
   });
   if (typeof steps === 'string') return await fail(steps);
@@ -348,8 +525,8 @@ const fileRestore = async (cmd: Command): CmdReturn => {
     return answer.queued.length > 0 || cmd.json ? 0 : 1;
   }
 
-  if (paths.length > 1) return await fail('one picture at a time, or --queue for several');
-  const node = await restorable(cmd, paths[0]);
+  if (paths.length > 1) return await fail('one file at a time, or --queue for several');
+  const node = await restorable(cmd, paths[0], steps);
   if (typeof node === 'string') return await fail(node);
   if (given) {
     const mask = await cmd.sys.vfs.get(cmd.access, given).catch(() => undefined);
@@ -358,7 +535,7 @@ const fileRestore = async (cmd: Command): CmdReturn => {
   }
   try {
     const call: RestoreCallOptions = { interactive: true, ...(verbose ? { onProgress: async (phase: string) => await cmd.writeLn(`  ${phase}`) } : {}) };
-    const answer = await restoreFile(cmd, paths[0], node, steps, call, verbose);
+    const answer = await restore(cmd, paths[0], node, steps, call, verbose);
     if (cmd.json) await cmd.writeJSON(answer);
     else await cmd.writeLn(`${answer.path}: ${answer.restoration.steps.map((step) => step.op).join(', ')}`);
     return 0;
@@ -370,8 +547,13 @@ const fileRestore = async (cmd: Command): CmdReturn => {
 fileRestore.spec = {
   name: 'file-restore',
   effect: 'write' as const,
-  description: 'Restore a photo into a new version beside it: faded colours back, dust and scratches filled, blur taken out, grain lessened, a black-and-white one coloured',
-  args: [{ name: 'file', type: 'path' as const, description: 'The picture to restore (JPEG, PNG, TIFF, WebP or BMP), or with --queue any number; it is never written' }],
+  description:
+    'Restore a photo into a new version beside it: faded colours back, dust and scratches filled, blur taken out, grain lessened, a black-and-white one coloured, a small one enlarged; or a video: noise lessened, shake taken out',
+  args: [{
+    name: 'file',
+    type: 'path' as const,
+    description: 'The picture (JPEG, PNG, TIFF, WebP or BMP) or video to restore, or with --queue any number; it is never written',
+  }],
   flags: [
     { name: 'unfade', type: 'bool' as const, description: 'Give a faded colour print its colours back: each channel stretched, the neutral tones made grey' },
     { name: 'dust', type: 'bool' as const, description: 'Find dust, scratches and cracks and fill them from what surrounds them' },
@@ -390,16 +572,28 @@ fileRestore.spec = {
     { name: 'blur', type: 'string' as const, description: 'Take out blur: focus for a picture out of focus, motion for one blurred by a moving camera' },
     { name: 'grain', type: 'string' as const, description: 'Lessen grain and noise, at this strength (above 0, at most 1; 0.5 keeps about half the grain)' },
     {
+      name: 'steady',
+      type: 'bool' as const,
+      description:
+        "Take the shake out of a video, such as 8 mm film or a hand-held tape: the picture is enlarged by up to a tenth, so its edges fall outside. With --grain, a video's only steps",
+    },
+    {
       name: 'colorize',
       type: 'bool' as const,
       description: "Give a black-and-white picture colours a model guesses: likely ones, not the real ones; the picture's own light and detail are kept",
     },
     {
+      name: 'enlarge',
+      type: 'string' as const,
+      description:
+        `Make a small picture larger, 2 or 4 times as wide and high: a model firms up its edges and clears what JPEG left. For pictures of at most ${ENLARGE_MAX_SIDE} pixels a side`,
+    },
+    {
       name: 'queue',
       type: 'bool' as const,
-      description: 'Restore the pictures named in the media pool, nobody waiting: each gets its steps as restoreRequest, and a version when its turn comes',
+      description: 'Restore the files named in the media pool, nobody waiting: each gets its steps as restoreRequest, and a version when its turn comes',
     },
-    { name: 'requested', type: 'bool' as const, description: "Run the steps a picture's restoreRequest asks for, and clear it (what the media pool runs)" },
+    { name: 'requested', type: 'bool' as const, description: "Run the steps a file's restoreRequest asks for, and clear it (what the media pool runs)" },
     { name: 'v', type: 'bool' as const, description: 'Say each step as it runs' },
   ],
   examples: [
@@ -408,9 +602,11 @@ fileRestore.spec = {
     'file-restore /archive/scans/1974/print-07.jpg --unfade --mask /archive/scans/1974/print-07-mask.png',
     'file-restore /archive/scans/1968/party.jpg --blur motion',
     'file-restore /archive/scans/1938/wedding.jpg --dust --colorize',
+    'file-restore /archive/photos/1999/beach.jpg --enlarge 4',
+    'file-restore /archive/films/1971/skiing.mov --grain 0.5 --steady',
     'file-restore --queue --unfade --dust /archive/scans/1974/*.jpg',
   ],
-  returns: 'The version written, with the steps that made it and, with --dust or --mask, its mask and marks; with --queue the pictures queued and those refused, and why',
+  returns: 'The version written, with the steps that made it and, with --dust or --mask, its mask and marks; with --queue the files queued and those refused, and why',
 };
 
 export default fileRestore;

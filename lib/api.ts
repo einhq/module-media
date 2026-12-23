@@ -133,7 +133,7 @@ export type Restoration = { steps: RestorationStep[]; at: string; marked?: numbe
 export type FileRestoreAnswer = { path: string; name: string; restoration: Restoration; mask?: string; marks?: string };
 
 /**
- * A restoration asked for and not yet made, as a picture's `restoreRequest` attr (`file-restore
+ * A restoration asked for and not yet made, as a picture's or video's `restoreRequest` attr (`file-restore
  * --queue`): its steps, as `file-restore`'s flags name them, and when it was asked. `failed` says
  * why it could not be made; such a request is not run again.
  */
@@ -144,12 +144,15 @@ export type RestoreRequest = {
   fill: 'ns' | 'telea' | 'lama';
   blur?: 'focus' | 'motion';
   grain?: number;
+  /** A video's shake taken out. */
+  steady?: boolean;
   colorize: boolean;
+  enlarge?: 2 | 4;
   at: string;
   failed?: string;
 };
 
-/** `file-restore --queue`: the pictures whose restoration is queued, and those refused, each with why. */
+/** `file-restore --queue`: the files whose restoration is queued, and those refused, each with why. */
 export type FileRestoreQueueAnswer = { queued: string[]; refused: { path: string; reason: string }[] };
 
 /**

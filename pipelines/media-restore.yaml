@@ -10,6 +10,8 @@ description: Restore a picture someone asked to, into a version beside it
 
 trigger:
   on: media.restore.requested
+  match:
+    mimetype: image/*
 
 steps:
   file-restore:

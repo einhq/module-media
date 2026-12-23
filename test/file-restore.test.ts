@@ -39,6 +39,7 @@ Deno.test({
       'image.deblur': step('image.deblur', {}),
       'image.denoise': step('image.denoise', {}),
       'image.colorize': step('image.colorize', {}),
+      'image.upscale': step('image.upscale', { width: 2400, height: 1600 }),
       // The picture as it was given, as exiftool leaves the pixels.
       'image.copy_tags': async (raw) => {
         const body = raw as unknown as Body;
@@ -156,6 +157,35 @@ Deno.test({
       await client.exec(`rm -r ${answer.path}`);
     });
 
+    await t.step('a small picture is enlarged last, and the version has the size it came out at', async () => {
+      calls.length = 0;
+      const answer = await restore('/library/scans/print.jpg --colorize --enlarge 4');
+      const ops = restoring();
+      assertEquals(ops.map((c) => c.op), ['image.colorize', 'image.upscale']);
+      assertEquals(ops[1].read, 'image.colorize of 1');
+      assertEquals(ops[1].body.scale, 4);
+      assertEquals(ops[1].body.file.angle ?? 0, 0);
+      assertEquals(answer.restoration.steps[1], { op: 'image.upscale', params: { scale: 4 }, producer: 'image.upscale-model' });
+      assertEquals(tagging()[0].body.digital_source_type, 'compositeWithTrainedAlgorithmicMedia');
+      const version = await vfs.get(ADMIN_ACCESS, answer.path);
+      assertEquals([version.attrs.width, version.attrs.height, version.attrs.angle], [2400, 1600, 90]);
+      // Its renditions go as high as its own size does, past the picture's.
+      const renditionsOf = async (path: string) => (await vfs.children(ADMIN_ACCESS, `${path}/thumbnails`)).length;
+      assert(await renditionsOf(answer.path) > await renditionsOf('/library/scans/print.jpg/versions/restored-2.png'));
+      await client.exec(`rm -r ${answer.path}`);
+
+      await client.exec('mkfile /library/scans/large.jpg');
+      await vfs.update(ADMIN_ACCESS, '/library/scans/large.jpg', { attrs: { mimetype: 'image/jpeg', width: 4000, height: 3000 } });
+      calls.length = 0;
+      assertErrorContains(await client.exec(`${env} file-restore /library/scans/large.jpg --enlarge 2`), '4000 × 3000 pixels is large already');
+      assertErrorContains(await client.exec(`${env} file-restore /library/scans/print.jpg --enlarge 3`), '--enlarge is 2 or 4');
+      const queued = await client.execJson<FileRestoreQueueAnswer>(`JSON_OUTPUT=1 file-restore --queue --enlarge 2 /library/scans/print.jpg /library/scans/large.jpg`);
+      assertEquals([queued.queued, queued.refused.map((r) => r.path)], [['/library/scans/print.jpg'], ['/library/scans/large.jpg']]);
+      assertEquals(((await vfs.get(ADMIN_ACCESS, '/library/scans/print.jpg')).attrs.restoreRequest as RestoreRequest).enlarge, 2);
+      await vfs.update(ADMIN_ACCESS, '/library/scans/print.jpg', { attrs: { restoreRequest: null } });
+      assertEquals(calls.length, 0);
+    });
+
     await t.step('a mask given is filled instead of one found, and kept beside the copy', async () => {
       await client.exec('printf painted > /library/scans/painted.png');
       calls.length = 0;
@@ -210,6 +240,13 @@ Deno.test({
       calls.length = 0;
       assertEquals((await client.exec(`${env} file-restore --requested /library/scans/other.jpg`)).success, true);
       assertEquals(calls.length, 0);
+    });
+
+    await t.step('a step queued without dust runs alone', async () => {
+      await client.exec(`${env} file-restore --queue --grain 0.3 /library/scans/other.jpg`);
+      calls.length = 0;
+      assertEquals((await restore('--requested /library/scans/other.jpg')).name, 'restored-2.png');
+      assertEquals(restoring().map((c) => c.op), ['image.denoise']);
     });
 
     await t.step('a queued restoration EMS refuses keeps why, and is not run again', async () => {
