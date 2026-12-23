@@ -18,6 +18,7 @@ import type { Command } from '@ein/client';
 import { dirname } from '@std/path';
 import { EmsError, transcodeAudio, transcodeVideo } from '@ems/client';
 import { normalizeAngle, normalizeMirror } from '@media/orientation';
+import { DEINTERLACED_ATTR } from '@media/rendition-marker';
 import { removeNode, sweepStaleTemps, syncNonEmpty } from '@media/staged-output';
 
 type TranscodeSource = {
@@ -28,6 +29,8 @@ type TranscodeSource = {
   mirror?: unknown;
   /** ffmpeg's name for the picture codec, off the node (`codec`), when known. */
   codec?: string;
+  /** Whether a video is interlaced, off the node (`interlaced`): its renditions are then deinterlaced. */
+  interlaced?: unknown;
 };
 
 export type VideoRendition = {
@@ -91,7 +94,8 @@ export const writeTranscode = async (cmd: Command, source: TranscodeSource, targ
   const tempName = `${prefix}${crypto.randomUUID()}.${target.kind === 'video' ? 'mp4' : 'm4a'}`;
   const tempPath = `${destDir}/${tempName}`;
   await sweepStaleTemps(cmd, destDir, prefix);
-  await cmd.sys.vfs.create(cmd.access, 'file', destDir, tempName, { attrs: { sourceId: source.id } });
+  const deinterlace = target.kind === 'video' && source.interlaced === true;
+  await cmd.sys.vfs.create(cmd.access, 'file', destDir, tempName, { attrs: { sourceId: source.id, ...(deinterlace ? { [DEINTERLACED_ATTR]: true } : {}) } });
 
   try {
     let producer: string;
@@ -106,6 +110,9 @@ export const writeTranscode = async (cmd: Command, source: TranscodeSource, targ
           box: { width: target.width, height: target.height },
           ...(target.crf !== undefined ? { quality: target.crf } : {}),
           ...(preset !== undefined ? { speed: preset } : {}),
+          // `auto` mends the frames that show combs and no others, but decodes on the CPU, so it is
+          // asked for only where there are some to mend.
+          ...(deinterlace ? { deinterlace: 'auto' as const } : {}),
           // A muted rendition drops the sound; otherwise the bitrate is the size's, or EMS's default.
           audioBitrate: target.mute ? null : target.audioBitrate,
           ...(target.start !== undefined || target.seconds !== undefined

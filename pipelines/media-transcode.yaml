@@ -44,6 +44,15 @@ triggers:
     vars:
       FORCE: -f
 
+  # An interlaced video whose renditions were made without deinterlacing it (`renditions-deinterlace`).
+  - on: media.renditions.combed
+    wants: renditions
+    match:
+      mimetype: 'video/*'
+    skipIfAttr: undecodable
+    vars:
+      FORCE: -f
+
 steps:
   transcode:
     command: generate-derivatives $NODE_PATH --only transcode $FORCE

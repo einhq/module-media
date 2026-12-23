@@ -15,6 +15,7 @@ import type { Command } from '@ein/client';
 import { dirname } from '@std/path';
 import { documentRenditions, poster, type RenditionFit, renditions, type RenditionTarget, waveform } from '@ems/client';
 import { normalizeAngle, normalizeMirror } from '@media/orientation';
+import { DEINTERLACED_ATTR } from '@media/rendition-marker';
 import { removeNode, sweepStaleTemps, syncNonEmpty } from '@media/staged-output';
 
 export type ImageLadderTarget = {
@@ -31,6 +32,8 @@ type ImageLadderSource = {
   mimetype: string;
   angle: unknown;
   mirror: unknown;
+  /** Whether a video is interlaced, off the node (`interlaced`): its poster frame is then deinterlaced. */
+  interlaced?: unknown;
   /** A document, whose pictures are its first page (`document.renditions`); the caller says so, the mimetype does not. */
   document?: boolean;
 };
@@ -100,12 +103,13 @@ export const generateImageLadder = async (
   const staged: StagedTarget[] = [];
   const stagedAll: Staged[] = [];
   await sweepStaleTemps(cmd, destDir, TEMP_PREFIX);
+  const deinterlace = source.mimetype.startsWith('video/') && source.interlaced === true;
 
   const stage = async (outputPath: string, extension: string): Promise<Staged> => {
     if (dirname(outputPath) !== destDir) throw new Error('all image ladder outputs must share a directory');
     const tempName = `${TEMP_PREFIX}${crypto.randomUUID()}.${extension}`;
     const tempPath = `${destDir}/${tempName}`;
-    await cmd.sys.vfs.create(cmd.access, 'file', destDir, tempName, { attrs: { sourceId: source.id } });
+    await cmd.sys.vfs.create(cmd.access, 'file', destDir, tempName, { attrs: { sourceId: source.id, ...(deinterlace ? { [DEINTERLACED_ATTR]: true } : {}) } });
     const one = { outputPath, tempName, tempPath };
     stagedAll.push(one);
     return one;
@@ -127,7 +131,7 @@ export const generateImageLadder = async (
     } else if (source.mimetype.startsWith('video/')) {
       // EMS takes it a second in, past the black leader most cameras record, or the first frame
       // when the picture is shorter than that; a blank frame there gives way to a later one.
-      posterAt = (await poster(cmd, source.path, { ...common, angle, mirror, skipBlank: true })).t;
+      posterAt = (await poster(cmd, source.path, { ...common, angle, mirror, skipBlank: true, ...(deinterlace ? { deinterlace } : {}) })).t;
     } else if (source.mimetype.startsWith('audio/')) {
       await waveform(cmd, source.path, { ...common, style: WAVEFORM_STYLE });
     } else {

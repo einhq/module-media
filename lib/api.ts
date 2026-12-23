@@ -49,6 +49,22 @@ export type RenditionsScanAnswer = {
   paths?: string[];
 };
 
+/** `renditions-deinterlace`: the interlaced videos it found, and those whose renditions show their combs. */
+export type RenditionsDeinterlaceAnswer = {
+  /** Videos whose node did not say whether they are interlaced, and that EMS read. */
+  read: number;
+  /** Videos that are interlaced. */
+  interlaced: number;
+  /** `media.renditions.combed` facts written (or, without `--apply`, that would be). */
+  announced: number;
+  /** Videos EMS could not read. */
+  failed: number;
+  /** Whether anything was written. */
+  applied: boolean;
+  /** The videos announced, with `-v`. */
+  paths?: string[];
+};
+
 /** `pictures-scan`'s answer. */
 export type PicturesScanAnswer = {
   /** Files the queries returned and the scan looked at. */

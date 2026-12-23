@@ -3,7 +3,8 @@
 What the media module makes of a picture, a video, a recording or a document so a page can show and
 play it, and how it keeps them current. The pipelines `media-stills` and `media-transcode` start on
 `media.metadata.extracted`, which the archive's bridge announces until this module reads files
-itself, and on `media.renditions.stale`, which `renditions-scan` announces; `media-stills` also on a
+itself, on `media.renditions.stale`, which `renditions-scan` announces, and on
+`media.renditions.combed`, which `renditions-deinterlace` announces; `media-stills` also on a
 document written or moved, whose metadata is never read.
 
 `generate-derivatives` reads the rendition table, `/etc/renditions.yaml`
@@ -76,6 +77,17 @@ file node's promoted `duration`. The sound rendition's `bitrate`/`sampleRate` in
 are **ceilings**, not targets — `audio.transcode` caps them at the source's own and stays
 mono for a mono source, after a flat 128k stereo turned a 14.8 MB 64 kbps mono tape rip into
 a 30 MB rendition carrying strictly less information.
+
+**What is made of an interlaced video is deinterlaced**, so that a digitised tape shows no combs
+where it moves. `interlaced` on the file says it is one (`exif-extract`), and its poster frames,
+`playback` and `preview` then carry `deinterlaced`; `video-stream` and the devices module's streams go by the
+same attr. The transcodes ask EMS for `deinterlace: auto`, which mends the frames that show combs and
+leaves the others: many a file that names a field order holds whole frames. `auto` decodes on the
+CPU, so no other video is asked it of. A file read before there was an `interlaced` (media 0.5.3 and
+before) has neither true nor false: `renditions-deinterlace` has EMS read those, keeps the answer, and
+announces `media.renditions.combed` for each interlaced video with a rendition that lacks
+`deinterlaced`, on which both pipelines run forced. Nothing runs it by itself. A video with combs that
+its stream says nothing of, such as a tape once encoded again as progressive, is not found.
 
 **A screen that cannot play AV1 gets an H.264 stream instead, and nothing is kept.**
 `video-stream` asks EMS for `video.stream` from the original, turned as it is shown, and writes

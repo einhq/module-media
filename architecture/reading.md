@@ -28,7 +28,8 @@ GPS fix (`where`) and its clock readings (`when`, `@media/exif-date`: only a tag
 capture time, and never a zero-clock sentinel). Onto the file it promotes what every reader needs:
 the mimetype (exiftool's, a RAW name deciding over a plain TIFF), dimensions, the pixel shape
 (`sar`), the angle (from the EXIF tag, a HEIF's `irot` or a video's display matrix, unless a person
-set it, `angleManual`), duration, codec (`@media/video-codec`), and `undecodable` when ffprobe
+set it, `angleManual`), duration, codec (`@media/video-codec`), whether a video is interlaced
+(`interlaced`, true or false: its stream names a field order, or it is DV, which names none), and `undecodable` when ffprobe
 cannot read the container — every fact written even when absent, as null, so reading new bytes
 leaves nothing of the old ones. The file's attrs are written before the `exif` node, since the
 fact the work starts on is the filled node, and the work must find them. A file whose bytes never

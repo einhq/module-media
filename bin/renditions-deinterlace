@@ -1,0 +1,127 @@
+#!ts
+/**
+ * renditions-deinterlace — have what was made of an interlaced video made again, deinterlaced.
+ *
+ * media 0.5.3 and before kept nothing of a video being interlaced (`interlaced`, which
+ * `exif-extract` writes) and made its renditions with the combs of its two half-pictures. This reads
+ * each video without the attr, by one `media.probe`, and keeps what it says; then announces
+ * `media.renditions.combed` for each interlaced one with a poster frame, playable copy or hover clip
+ * that was not deinterlaced (`deinterlaced` on the rendition), on which `media-stills` and
+ * `media-transcode` make them again. The old ones stay in place until then.
+ *
+ * It reads the videos and says what it would do; `--apply` writes. Stopped, it goes on where it was
+ * the next time: a video read is not read again, and one whose renditions are deinterlaced is done.
+ * What it passes over is `@media/stale-scan`'s.
+ */
+
+import { imageFileName, imageRolesOf, type RenditionTable, videoFileName } from '@ein/api';
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, readRenditionTable, reportUnknownFlags } from '@ein/client';
+import { resolve } from '@std/path';
+import { EmsUnavailableError, probe } from '@ems/client';
+import type { RenditionsDeinterlaceAnswer } from '@media/api';
+import { RENDITION_FACTS } from '@media/facts';
+import { interlacedOf } from '@media/probe';
+import { DEINTERLACED_ATTR, refusalsOf } from '@media/rendition-marker';
+import { scanStale } from '@media/stale-scan';
+
+const renditionsDeinterlace = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, { boolean: ['apply', 'verbose'], alias: { v: 'verbose' }, unknown: collectUnknownFlags(unknown) });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+
+  const apply = Boolean(flags.apply);
+  const verbose = Boolean(flags.verbose);
+  const root = flags._.length > 0 ? resolve(cmd.cwd, String(flags._[0])) : '/';
+
+  let table: RenditionTable;
+  try {
+    table = (await readRenditionTable(cmd.sys.vfs)).table;
+  } catch (error) {
+    await cmd.writeError(`renditions-deinterlace: failed to read /etc/renditions.yaml: ${(error as Error).message}\n`);
+    return 1;
+  }
+  const names = new Set([
+    ...imageRolesOf(table, 'video').map((role) => imageFileName(table.image[role])),
+    ...Object.values(table.video).map(videoFileName),
+  ]);
+
+  const counts = { read: 0, interlaced: 0, failed: 0 };
+
+  /** Whether the video is interlaced: what its node says, else what EMS reads, kept on the node. */
+  const isInterlaced = async (attrs: Record<string, unknown>, path: string): Promise<boolean> => {
+    if (typeof attrs.interlaced === 'boolean') return attrs.interlaced;
+    let interlaced: boolean | undefined;
+    try {
+      interlaced = interlacedOf(await probe(cmd, path, { mimetype: String(attrs.mimetype) }));
+      if (interlaced === undefined) throw new Error('EMS read no picture in it');
+      if (apply) await cmd.sys.vfs.update(cmd.access, path, { attrs: { interlaced } });
+    } catch (error) {
+      if (error instanceof EmsUnavailableError) throw error;
+      counts.failed++;
+      await cmd.writeError(`renditions-deinterlace: ${path}: ${error instanceof Error ? error.message : String(error)}\n`);
+      return false;
+    }
+    counts.read++;
+    return interlaced;
+  };
+
+  /** Whether a rendition of the video is there that was not deinterlaced, and that EMS does not refuse to make. */
+  const isCombed = async (attrs: Record<string, unknown>, path: string): Promise<boolean> => {
+    const refused = refusalsOf(attrs);
+    const made = await cmd.sys.vfs.children(cmd.access, `${path}/thumbnails`).catch(() => []);
+    return made.some(({ name, node }) => names.has(name) && !(name in refused) && Number(node.attrs.size ?? 0) > 0 && node.attrs[DEINTERLACED_ATTR] !== true);
+  };
+
+  let scanned;
+  try {
+    scanned = await scanStale(cmd, {
+      source: 'renditions-deinterlace',
+      fact: RENDITION_FACTS.combed,
+      families: ['renditions'],
+      root,
+      limit: 0,
+      dry: !apply,
+      verbose,
+    }, [{
+      where: [{ ref: 'mimetype', op: 'prefix', value: 'video/' }],
+      data: async (attrs, path) => {
+        if (!(Number(attrs.size ?? 0) > 0) || !await isInterlaced(attrs, path)) return undefined;
+        counts.interlaced++;
+        return await isCombed(attrs, path) ? {} : undefined;
+      },
+    }]);
+  } catch (error) {
+    await cmd.writeError(`renditions-deinterlace: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+
+  const answer: RenditionsDeinterlaceAnswer = { ...counts, announced: scanned.announced.length, applied: apply, ...(verbose ? { paths: scanned.announced } : {}) };
+  if (cmd.json) await cmd.writeJSON(answer satisfies RenditionsDeinterlaceAnswer);
+  else {
+    await cmd.writeLn(
+      `renditions-deinterlace: ${answer.read} video(s) read, ${answer.interlaced} interlaced, ${answer.announced} ${
+        apply ? 'sent to have their renditions made again' : 'with renditions to make again; run it with --apply to have them made'
+      }${answer.failed ? `, ${answer.failed} could not be read` : ''}`,
+    );
+  }
+  return answer.failed > 0 ? 1 : 0;
+};
+
+renditionsDeinterlace.spec = {
+  name: 'renditions-deinterlace',
+  effect: 'read' as const,
+  description:
+    'Find the interlaced videos, such as digitised tapes, whose poster frames, playable copy or hover clip were made before EiN deinterlaced them, and have those made again',
+  args: [
+    { name: 'path', type: 'path' as const, optional: true, description: 'The tree to look in (default /)' },
+  ],
+  flags: [
+    { name: 'apply', writes: true, type: 'bool' as const, description: 'Keep what was read of each video and have the renditions made again (default is to say how many)' },
+    { name: 'v', type: 'bool' as const, description: 'Name each video whose renditions are made again' },
+  ],
+  examples: ['renditions-deinterlace', 'renditions-deinterlace --apply', 'renditions-deinterlace -v /archive/albums/Exempelalbum_2019'],
+  returns: 'how many videos it read, how many are interlaced, and how many of those it had made again.',
+};
+
+export default renditionsDeinterlace;

@@ -37,7 +37,7 @@ const videoStream = async (cmd: Command): CmdReturn => {
   const path = resolve(cmd.cwd, target);
   let node;
   try {
-    node = await cmd.sys.vfs.get<{ mimetype?: unknown; angle?: unknown; mirror?: unknown; codec?: unknown }>(cmd.access, path);
+    node = await cmd.sys.vfs.get<{ mimetype?: unknown; angle?: unknown; mirror?: unknown; codec?: unknown; interlaced?: unknown }>(cmd.access, path);
   } catch (error) {
     await cmd.writeError(`video-stream: ${path}: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
@@ -55,6 +55,7 @@ const videoStream = async (cmd: Command): CmdReturn => {
       mirror: normalizeMirror(node.attrs.mirror),
       start,
       ...(fps !== undefined ? { fps } : {}),
+      ...(node.attrs.interlaced === true ? { deinterlace: 'auto' as const } : {}),
       ...(flags.muted ? { audioBitrate: null } : {}),
       ...(typeof node.attrs.codec === 'string' && node.attrs.codec ? { sourceCodec: node.attrs.codec } : {}),
     });

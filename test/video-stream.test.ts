@@ -47,6 +47,13 @@ Deno.test({
       assertEquals([asked.body.start, asked.body.video, asked.body.audio, asked.body.hints], [95.5, { fps: 25 }, null, { source_codec: 'hevc' }]);
     });
 
+    await t.step('an interlaced video is deinterlaced', async () => {
+      await client.exec('printf tape > /library/films/tape.avi');
+      await vfs.update(ADMIN_ACCESS, '/library/films/tape.avi', { attrs: { mimetype: 'video/x-msvideo', codec: 'dvvideo', interlaced: true } });
+      assertEquals((await client.exec(`${env} video-stream /library/films/tape.avi > /library/films/tape.mp4`)).success, true);
+      assertEquals(stub.requests.at(-1)!.body.video, { deinterlace: 'auto' });
+    });
+
     await t.step('what is not a video, or not there, is refused before EMS is asked', async () => {
       const asked = stub.requests.length;
       await client.exec('printf song > /library/films/song.m4a');

@@ -19,7 +19,7 @@ import { EVENTS_NODE_PATH, PIPELINE_INSTANCES_PATH } from '@ein/paths';
 import { ulid } from '@std/ulid/ulid';
 import { assertEquals } from '@std/assert';
 import { parse as parseYaml } from '@std/yaml';
-import { ADMIN_ACCESS, SystemTestHarness } from '@ein/testing';
+import { ADMIN_ACCESS, PATIENCE_MS, SystemTestHarness } from '@ein/testing';
 import { PROCESSING_ATTR } from '@ein/client';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
@@ -30,7 +30,7 @@ const OCR_DEFINITION = new URL('../pipelines/media-ocr.yaml', import.meta.url);
 const LIBRARY = '/library';
 const FILTER_EVALS = '/tmp/filter-evals';
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 15000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);

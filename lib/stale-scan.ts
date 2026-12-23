@@ -1,6 +1,6 @@
 /**
  * The walk behind the scans that heal by a marker (`renditions-scan`, `pictures-scan`,
- * `fingerprints-scan`, `text-scan`): the files a query finds whose marker is missing or names
+ * `fingerprints-scan`, `text-scan`) and behind `renditions-deinterlace`: the files a query finds whose marker is missing or names
  * something no longer in force, each announced in the bulk lane, as nobody waits on a repair.
  *
  * Passed over: a rendition itself (it carries `sourceId`), a file nothing can decode, one with no
@@ -47,12 +47,12 @@ type StaleScan = {
 };
 
 /**
- * A query of the scan: the files its conditions find, and the data a file's fact carries, or
- * undefined for a file the query found that is current after all.
+ * A query of the scan: the files its conditions find, and the data the fact of the file at `path`
+ * carries, or undefined for a file the query found that is current after all.
  */
 export type StaleQuery = {
   where: AttrCondition[];
-  data: (attrs: Record<string, unknown>) => Record<string, string> | undefined;
+  data: (attrs: Record<string, unknown>, path: string) => Record<string, string> | undefined | Promise<Record<string, string> | undefined>;
   /** Whether a file this query finds at the path is announced; every file when absent. */
   admits?: (path: string) => boolean;
 };
@@ -123,7 +123,7 @@ export const scanStale = async (cmd: Command, scan: StaleScan, queries: StaleQue
         });
         for (const hit of page) {
           if (cmd.interrupted) return result;
-          const data = query.data(hit.node.attrs);
+          const data = await query.data(hit.node.attrs, hit.absPath);
           if (data !== undefined && !await consider(hit.absPath, hit.node, data, query)) return result;
         }
         after = page.length === PAGE ? { value: page[page.length - 1].sortValue, id: page[page.length - 1].id } : undefined;

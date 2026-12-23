@@ -5,8 +5,8 @@
  * One `media.probe` (exiftool, and ffprobe for a video or a recording), kept under
  * `<file>/metadata/exif` with what it says of the file — the device that made it, the picture, its
  * GPS fix and its clock readings (`when`) — and the facts every reader of the file needs promoted
- * onto it: mimetype, dimensions, the pixel shape, the angle, duration, codec, and whether anything
- * can decode it. The bridge announces the filled exif node as `media.metadata.extracted`.
+ * onto it: mimetype, dimensions, the pixel shape, the angle, duration, codec, whether a video is
+ * interlaced, and whether anything can decode it. The bridge announces the filled exif node as `media.metadata.extracted`.
  *
  * Before it reads a file it runs each module's hold command, `/etc/media-read.d/<module>/hold`, with
  * the file (and `-f` when forced): one that sets `hold` on it (`@media/file-rules`) leaves it unread
@@ -19,7 +19,7 @@ import { collectUnknownFlags, parseArgs, refineMimeByName, reportUnknownFlags, s
 import { ETC_PATH } from '@ein/paths';
 import { type ExifDateParts, parseExifDate, pickCaptureDate } from '@media/exif-date';
 import { stepExitCode } from '@ems/client';
-import { resolveMediaFacts, UNDECODABLE_ATTR } from '@media/probe';
+import { interlacedOf, resolveMediaFacts, UNDECODABLE_ATTR } from '@media/probe';
 import { angleFromExifRaster, angleFromHeifRotation, angleFromVideoRotation, isAnamorphic, isHeifMimetype, pictureDims, sarFromExifRaw } from '@media/orientation';
 import { videoCodecFromExifRaw } from '@media/video-codec';
 import { probeFile, streamProbeOf } from '@media/exif-service';
@@ -413,6 +413,9 @@ const exifExtract = async (cmd: Command): CmdReturn => {
   // where reading the exif child would be a round trip per rendition. Video only — an audio
   // codec has no hardware stage to decide.
   fileAttrs.codec = isVideo && codec ? codec : null;
+  // What is made of an interlaced video is deinterlaced. False is written too: a video without the
+  // attr was read before there was one, and `renditions-deinterlace` reads it.
+  fileAttrs.interlaced = isVideo ? interlacedOf(probed) ?? null : null;
   // Whether anything can decode this file at all, for the video and audio containers where
   // the question is answerable. `resolveMediaFacts` says so when ffprobe refused the file
   // outright — a MOV truncated before its `moov` atom was written is the corpus case, and
@@ -500,7 +503,7 @@ exifExtract.spec = {
   name: 'exif-extract',
   effect: 'write' as const,
   description:
-    "Read a media file's metadata: the probe's dump and what it says of the file under metadata/exif, and its mimetype, dimensions, angle, duration, codec and whether it can be decoded on the file. Each module's hold command runs first, and a file it holds is not read unless forced",
+    "Read a media file's metadata: the probe's dump and what it says of the file under metadata/exif, and its mimetype, dimensions, angle, duration, codec, whether a video is interlaced and whether it can be decoded on the file. Each module's hold command runs first, and a file it holds is not read unless forced",
   args: [
     { name: 'input', type: 'path' as const, description: 'VFS path to file' },
   ],

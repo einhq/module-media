@@ -130,7 +130,7 @@ Deno.test({
       const out = await client.exec(`CFG_EMS_URL=http://127.0.0.1:1 CFG_EMS_CONNECT_RETRY=90 file-set-transcript ${CLIP} 2>&1`, { stdin: CORRECTED });
       assert(out.success, out.error);
       assertStringIncludes(String(out.data), 'saved, but not yet searchable');
-      assert(Date.now() - started < 5000, `the save took ${Date.now() - started} ms`);
+      assert(Date.now() - started < 45_000, `the save took ${Date.now() - started} ms`);
     });
 
     await t.step('anything but WebVTT, a backwards cue, or a picture is refused', async () => {

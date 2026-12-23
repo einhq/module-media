@@ -39,6 +39,13 @@ type MediaFacts = {
  */
 export const UNDECODABLE_ATTR = 'undecodable';
 
+/**
+ * Whether a video's picture is interlaced, two half-pictures woven into one: its stream names a field
+ * order, or it is DV, which names none. Undefined when nothing read the stream.
+ */
+export const interlacedOf = (probed: { picture?: { interlaced?: boolean; codec?: string } }): boolean | undefined =>
+  probed.picture?.codec === 'dvvideo' ? true : probed.picture?.interlaced;
+
 /** ffprobe's `-show_format -show_streams` JSON, as EMS's `media.probe` hands it back under `raw.ffprobe`. */
 type FfprobeJson = { format?: Record<string, unknown>; streams?: Record<string, unknown>[] };
 

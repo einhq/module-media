@@ -341,6 +341,7 @@ const generateDerivatives = async (cmd: Command): CmdReturn => {
           mimetype,
           angle: fileAttrs.angle,
           mirror: fileAttrs.mirror,
+          interlaced: fileAttrs.interlaced,
           document: mediaType === 'document',
         },
         ladderTargets,
@@ -470,6 +471,7 @@ const generateDerivatives = async (cmd: Command): CmdReturn => {
         mimetype,
         angle: fileAttrs.angle,
         mirror: fileAttrs.mirror,
+        interlaced: fileAttrs.interlaced,
         // The picture codec, off the attrs already read: EMS starts one stage down for a codec
         // NVDEC cannot decode instead of spending a doomed ffmpeg per rendition. Absent on
         // anything indexed before `exif-extract` wrote it, which EMS treats as "unknown".

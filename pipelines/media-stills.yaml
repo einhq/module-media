@@ -6,6 +6,11 @@ description: Still pictures of every media file — a photo's sizes and face cro
 # frame down with it. A video's hover clip is the one re-encode here: it starts
 # where the poster frame was taken, a later second when the first was blank, and
 # only the stills step finds that second.
+
+# A crawl keeps what a file already has; the trigger that needs the pictures made again sets FORCE.
+vars:
+  FORCE: ''
+
 triggers:
   - on: media.metadata.extracted
     wants: renditions
@@ -20,6 +25,16 @@ triggers:
   - on: media.renditions.stale
     wants: renditions
     skipIfAttr: undecodable
+
+  # An interlaced video whose poster frames were made without deinterlacing it
+  # (`renditions-deinterlace`). media-transcode makes its hover clip again.
+  - on: media.renditions.combed
+    wants: renditions
+    match:
+      mimetype: 'video/*'
+    skipIfAttr: undecodable
+    vars:
+      FORCE: -f
 
   # A document written, or moved into a folder that wants renditions: its first page, and the PDF of
   # a Word, OpenDocument or RTF file (`RENDERED_DOCUMENT_MIMETYPES`). Its metadata is never read, so
@@ -46,7 +61,7 @@ triggers:
 
 steps:
   stills:
-    command: generate-derivatives $NODE_PATH --only still
+    command: generate-derivatives $NODE_PATH --only still $FORCE
     description: Thumbnail and display-size pictures
     pool: media
     kind: stills

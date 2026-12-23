@@ -47,6 +47,9 @@ export const renditionSignature = async (table: RenditionTable, kind: RenditionK
   return [...new Uint8Array(digest)].slice(0, 8).map((byte) => byte.toString(16).padStart(2, '0')).join('');
 };
 
+/** Attr on a rendition itself: it was made of an interlaced video, deinterlaced. */
+export const DEINTERLACED_ATTR = 'deinterlaced';
+
 /**
  * File-node attr recording renditions EMS *refused* on its CPU-decode budget, as distinct from
  * ones it failed at or never reached.

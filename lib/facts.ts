@@ -1,7 +1,7 @@
 /**
  * The facts of a file's renditions. `generate-derivatives` writes the marker the first is
- * announced from, and `renditions-scan` announces the second, which only the rendition pipelines
- * take.
+ * announced from; `renditions-scan` announces the second and `renditions-deinterlace` the third,
+ * which only the rendition pipelines take.
  */
 export const RENDITION_FACTS = {
   /**
@@ -14,6 +14,8 @@ export const RENDITION_FACTS = {
    * refused under a CPU budget EMS no longer runs.
    */
   stale: 'media.renditions.stale',
+  /** An interlaced video's renditions were made without deinterlacing it, and show its combs. */
+  combed: 'media.renditions.combed',
 } as const;
 
 /** The fact of a file's picture vectors, which `pictures-scan` announces and `media-embed-picture` takes. */
