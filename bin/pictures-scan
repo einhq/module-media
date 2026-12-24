@@ -91,7 +91,7 @@ picturesScan.spec = {
     { name: 'n', dryRun: true, type: 'bool' as const, description: 'Dry run — count what would be announced without announcing it' },
     { name: 'v', type: 'bool' as const, description: 'Name each file announced' },
   ],
-  examples: ['pictures-scan -n', 'pictures-scan /archive/albums/christmas-2019', 'pictures-scan --if-idle --limit 0'],
+  examples: ['pictures-scan -n', 'pictures-scan /archive/albums/Christmas_2019', 'pictures-scan --if-idle --limit 0'],
   returns: 'how many files it looked at and how many it announced as media.picture.stale, and the model EMS embeds with.',
 };
 

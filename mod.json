@@ -1,6 +1,6 @@
 {
   "name": "media",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Renditions of pictures, videos and recordings, and what describes a file, for any module: reading a file's metadata, the renditions the rendition table names (a document's first page and its PDF among them), picture vectors for search by what a picture shows, the fingerprints that find copies, the text read from pictures and documents, transcripts, the vectors of a file's texts, the heals that keep renditions, picture vectors, fingerprints, text, transcripts and text vectors current, the facts of a media file, and the media pool's workers, which take the kinds of work the modules' drop-ins name",
 
   "license": "MIT",
@@ -11,6 +11,12 @@
   "dropIns": {
     "media-worker.d": { "restarts": ["media-worker"] },
     "media-models.d": { "restarts": ["models", "models-second"] }
+  },
+  "etcVersions": {
+    "renditions.yaml": [
+      "4a4b87460c8aaad89c624f4f825be7d4c0c8a0641d1c7071764531a0f5216bd8",
+      "340ae67b5afc7867fac06c924dcba01f8ddd9239df9eef292bc7be6bf11d2a76"
+    ]
   },
   "exports": {
     "./api": "./lib/api.ts",

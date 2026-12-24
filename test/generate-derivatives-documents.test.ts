@@ -3,7 +3,8 @@
  * `document.renditions` call, whatever the page's size, and for a Word, OpenDocument or RTF file the
  * PDF the viewer shows, made with them or alone. The first page's size in points becomes the file's
  * `width` and `height`, the marker waits for the PDF, and a document EMS cannot open is marked
- * `undecodable` until a forced run reads it.
+ * `undecodable` until a forced run reads it. A file of a type that has no renditions is answered
+ * without an error, and one with no type is refused.
  */
 
 import { assertEquals } from '@std/assert';
@@ -19,7 +20,7 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 const fileRoot = await Deno.makeTempDir({ prefix: 'ein-document-renditions-' });
 const testCtx = createTestContext({ modules: ['media'], fileRoot });
 
-type Report = { created: string[]; failed: number; marked: boolean };
+type Report = { created: string[]; pruned?: string[]; failed: number; marked?: boolean };
 type Body = { file: { mimetype?: string }; targets: { output: { path: string }; box: { width: number } }[]; pdf?: { output: { path: string } } };
 
 Deno.test({
@@ -110,6 +111,24 @@ Deno.test({
       const forced = await client.execJson<Report>(`${env} JSON_OUTPUT=1 generate-derivatives -f ${broken}`);
       assertEquals(forced.failed, 0);
       assertEquals((await attrsOf(broken)).undecodable, undefined);
+    });
+
+    await t.step('a file that is no longer of a type with renditions has nothing to make', async () => {
+      const script = await makeFile('program.js', { mimetype: 'text/plain' });
+      await vfs.update(ADMIN_ACCESS, script, { attrs: { mimetype: 'text/javascript' } });
+      asked = undefined;
+      const result = await client.exec(`${env} generate-derivatives ${script} --only still; echo "exit $?"`, { json: false });
+      assertEquals(String(result.data).trim(), `${script}: nothing to make for text/javascript\nexit 0`);
+      const report = await client.execJson<Report & { unsupported: string }>(`${env} JSON_OUTPUT=1 generate-derivatives ${script} --only still`);
+      assertEquals(report, { created: [], pruned: [], failed: 0, unsupported: 'text/javascript' });
+      assertEquals(asked, undefined);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, `${script}/thumbnails`), false);
+    });
+
+    await t.step('a file with no type is an error', async () => {
+      const untyped = await makeFile('untyped', { mimetype: null });
+      const result = await client.exec(`${env} generate-derivatives ${untyped} --only still 2>&1; echo "exit $?"`, { json: false });
+      assertEquals(String(result.data).trim(), `generate-derivatives: ${untyped}: no mimetype recorded\nexit 65`);
     });
   } finally {
     await stub.close();

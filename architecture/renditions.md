@@ -140,7 +140,9 @@ EMS cannot open is marked `undecodable` like a media file `exif-extract` cannot 
 passes over and a forced run clears once it reads. `media-stills` starts on the document being
 written or moved, in the paths `document-index` reads (not `metadata/`, a dot folder or EiN's own
 trees), and passes over one already marked; `renditions-scan` asks for each document mimetype by
-itself, in the same paths.
+itself, in the same paths. The trigger reads the type the file has when the write is handled, and the
+step the one it has when it runs: a script uploaded as `text/plain` and typed `text/javascript` a
+moment later has nothing to make, which `generate-derivatives` answers without an error.
 
 **The marker says a file's renditions are complete, and under which table.** Once a file has
 every rendition the table owes it — each role of its kind, less the sizes a small picture
