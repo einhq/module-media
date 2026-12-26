@@ -18,7 +18,7 @@ bridge runner `@media/bridge`). [architecture/reading.md](architecture/reading.m
 The renditions of every picture, video, recording and document in a folder that wants them
 (`processing`): the roles `/etc/renditions.yaml` names, which the module installs and
 updates until someone changes them, made by `generate-derivatives` in the pipelines `media-stills` and `media-transcode`,
-with a video's storyboard and chapters (`detect-chapters`), and a document's first page and the PDF
+with a video's storyboard and chapters (`detect-chapters`; `file-set-chapters` sets cuts by hand), and a document's first page and the PDF
 a Word, OpenDocument or RTF file is converted to. A file that has all of them is marked with
 the table they were made by, and the `renditions-heal` service runs `renditions-scan` every hour,
 which announces the files whose mark is missing or names another table, and those with a rendition

@@ -23,8 +23,15 @@ export type Storyboard = { name: string; sha256: string; interval: number; count
 export type DetectChaptersAnswer = {
   path: string;
   skipped?: 'not-video' | 'version' | 'undecodable' | 'detected' | 'no-rendition' | 'unreadable';
-  boundaries?: { t: number; score: number | null; kind: 'cut' | 'leader' }[];
+  boundaries?: { t: number; score: number | null; kind: 'cut' | 'leader' | 'hand' }[];
   detectedBy?: string;
+};
+
+/** What `file-set-chapters` leaves standing. */
+export type FileSetChaptersAnswer = {
+  ok: true;
+  path: string;
+  boundaries: { t: number; score: number | null; kind: 'cut' | 'leader' | 'hand' }[];
 };
 
 /**

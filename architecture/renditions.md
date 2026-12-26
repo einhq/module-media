@@ -192,6 +192,14 @@ node as `chapters`, the lightbox player's segments and skip buttons. Not forced 
 turned, which moves no cut in time; no gap term: chapters are no rendition, and the marker does not
 wait for them.
 
+**Cuts by hand.** `file-set-chapters` removes and adds cuts (both together move one). The node keeps
+the layers apart: `detected`, the detector's cuts; `handAdded` and `handRemoved`, seconds; and
+`boundaries`, the cuts that stand, `kind: hand` for an added one. A forced `detect-chapters` replaces
+`detected` alone and applies the hand's layers over it; cuts under half a second apart are one, so a
+removal holds though the detector lands a frame or two off. A node without `detected` has the
+detector's cuts as its `boundaries`. A node made by hand has no `detectedAt`, so the video is still
+looked at.
+
 **Orientation, and the frame coordinates live in.** A file node's `angle` (0/90/180/270) plus
 `mirror` define the **display frame**: the raster rotated counter-clockwise by `angle`, then
 flopped. `exif-extract` derives `angle` from the EXIF Orientation tag — through

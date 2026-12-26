@@ -8,7 +8,7 @@
  * higher (`CAMERA_THRESHOLD`), and it has no leader: a dark stretch in it is a scene, not the end of
  * one (ein/core#754). The result is `metadata/chapters` (`@media/chapters`): the
  * chapters as WebVTT, and on the node the cuts with their scores, what found them and with which
- * rules.
+ * rules. Cuts set or removed by hand (`file-set-chapters`) stand over what is found, on every look.
  *
  * A video with no cut still gets its node, with no boundaries: "looked, found none" is what stops a
  * phone clip being looked at again. `detectedAt` marks the node done. A file EMS cannot decode, or
@@ -23,7 +23,8 @@ import { videoFileName } from '@ein/api';
 import { type CmdReturn, collectUnknownFlags, type Command, parseArgs, readRenditionTable, reportUnknownFlags, shq, STEP_EXIT_TEMPORARY } from '@ein/client';
 import { isFileFault, stepExitCode, videoShots } from '@ems/client';
 import type { DetectChaptersAnswer } from '@media/api';
-import { type ChapterBoundary, chaptersToVtt } from '@media/chapters';
+import { chapterLayers, readChapterNode, writeChapterBody, writeChapters } from '@media/chapter-node';
+import { type ChapterBoundary, chaptersToVtt, standingCuts } from '@media/chapters';
 import { UNDECODABLE_ATTR } from '@media/probe';
 import { reportUnwritable } from '@media/writable';
 
@@ -42,20 +43,6 @@ const fromCamera = async (cmd: Command, path: string): Promise<boolean> => {
   const exif = await cmd.sys.vfs.get(cmd.access, `${path}/metadata/exif`).catch(() => undefined);
   const info = exif?.attrs.deviceinfo as { make?: unknown; model?: unknown } | null | undefined;
   return Boolean(info && (info.make || info.model));
-};
-
-/** Write the node's body through the VFS, creating it first when it is not there. */
-const writeChapters = async (cmd: Command, path: string, body: string): Promise<boolean> => {
-  if (!await cmd.sys.vfs.exists(cmd.access, path)) {
-    if ((await cmd.execute(`mknode -t file --as "mimetype=text/vtt" --tier db ${shq(path)}`)).code !== 0) return false;
-  }
-  const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'w' });
-  try {
-    await handle.write(new TextEncoder().encode(body));
-  } finally {
-    await handle.close();
-  }
-  return true;
 };
 
 const detectChapters = async (cmd: Command): CmdReturn => {
@@ -101,9 +88,9 @@ const detectChapters = async (cmd: Command): CmdReturn => {
   }
 
   const chaptersPath = `${inputPath}/metadata/chapters`;
-  const existing = (await cmd.sys.vfs.get(cmd.access, chaptersPath).catch(() => undefined))?.attrs as Record<string, unknown> | undefined;
+  const existing = await readChapterNode(cmd, chaptersPath);
   if (!force && typeof existing?.detectedAt === 'string') {
-    const boundaries = (existing.boundaries as ChapterBoundary[] | undefined) ?? [];
+    const boundaries = existing.boundaries ?? [];
     return await answer({ path: inputPath, skipped: 'detected', boundaries }, `${inputPath}: ${boundaries.length + 1} chapter(s), found before (use -f to look again)`);
   }
 
@@ -128,31 +115,29 @@ const detectChapters = async (cmd: Command): CmdReturn => {
     if (typeof existing?.detectedAt === 'string') {
       return await answer({ path: inputPath, skipped: 'unreadable' }, `${inputPath}: ${reason}; the chapters found before stand`);
     }
-    await cmd.execute(`mkdir -p ${shq(`${inputPath}/metadata`)}`);
-    if (await writeChapters(cmd, chaptersPath, 'WEBVTT\n')) {
+    // What a hand has set stands in the body though nothing could be found.
+    const layers = chapterLayers(await readChapterNode(cmd, chaptersPath));
+    const standing = standingCuts(layers);
+    const body = standing.length ? chaptersToVtt(standing, Number(existing?.duration ?? node.attrs.duration ?? 0)) : 'WEBVTT\n';
+    if (await writeChapterBody(cmd, chaptersPath, body)) {
       await cmd.sys.vfs.update(cmd.access, chaptersPath, { attrs: { mimetype: 'text/vtt', unreadable: reason, detectedAt: null } });
     }
     return await answer({ path: inputPath, skipped: 'unreadable' }, `${inputPath}: ${reason}`);
   }
 
-  const boundaries = shots.cuts as ChapterBoundary[];
-  await cmd.execute(`mkdir -p ${shq(`${inputPath}/metadata`)}`);
-  if (!await writeChapters(cmd, chaptersPath, chaptersToVtt(boundaries, shots.duration))) {
+  // Read now: a hand may have set cuts while the detector looked.
+  const layers = { ...chapterLayers(await readChapterNode(cmd, chaptersPath)), detected: shots.cuts as ChapterBoundary[] };
+  const written = await writeChapters(cmd, chaptersPath, layers, shots.duration, {
+    detectedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+    detectedBy: shots.producer,
+    detectedWith: shots.params,
+    unreadable: null,
+  });
+  if (!written) {
     await cmd.writeError(`detect-chapters: failed to create ${chaptersPath}\n`);
     return 1;
   }
-  await cmd.sys.vfs.update(cmd.access, chaptersPath, {
-    attrs: {
-      mimetype: 'text/vtt',
-      detectedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
-      detectedBy: shots.producer,
-      detectedWith: shots.params,
-      duration: shots.duration,
-      boundaries,
-      chapterCount: boundaries.length + 1,
-      unreadable: null,
-    },
-  });
+  const boundaries = standingCuts(layers);
   return await answer(
     { path: inputPath, boundaries, detectedBy: shots.producer },
     `${inputPath}: ${boundaries.length + 1} chapter(s)${boundaries.length ? ` from ${boundaries.map((b) => b.t.toFixed(2)).join(', ')} s` : ''}`,

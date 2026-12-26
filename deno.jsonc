@@ -23,6 +23,7 @@
     "@mantine/hooks": "npm:@mantine/hooks@9.8.2",
     "@media/api": "./lib/api.ts",
     "@media/bridge": "./lib/bridge.ts",
+    "@media/chapter-node": "./lib/chapter-node.ts",
     "@media/chapters": "./lib/chapters.ts",
     "@media/chromaprint": "./lib/chromaprint.ts",
     "@media/damage": "./lib/damage.ts",

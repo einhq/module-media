@@ -1,0 +1,83 @@
+#!ts
+/**
+ * file-set-chapters — set where a video's chapters start, by hand.
+ *
+ * `--remove` takes a chapter's start away, joining it to the one before; `--add` starts a chapter
+ * at a time; both together move one. The hand's cuts are kept apart from the detector's
+ * (`@media/chapter-node`), so `detect-chapters -f` leaves them as they are set.
+ */
+import { resolve } from '@std/path';
+import { type CmdReturn, collectUnknownFlags, type Command, parseArgs, reportUnknownFlags } from '@ein/client';
+import type { FileSetChaptersAnswer } from '@media/api';
+import { chapterLayers, readChapterNode, writeChapters } from '@media/chapter-node';
+import { editCuts, parseChapterTime, standingCuts } from '@media/chapters';
+import { reportUnwritable } from '@media/writable';
+
+const USAGE = 'file-set-chapters: usage: file-set-chapters <video> [--add <time>]... [--remove <time>]...';
+
+const fileSetChapters = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, { string: ['add', 'remove', '_'], collect: ['add', 'remove'], unknown: collectUnknownFlags(unknown) });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+
+  const fail = async (message: string): Promise<number> => {
+    await cmd.writeError(`file-set-chapters: ${message}\n`);
+    return 1;
+  };
+  const given = { add: flags.add as string[], remove: flags.remove as string[] };
+  const target = flags._[0] === undefined ? '' : String(flags._[0]);
+  if (!target || flags._.length > 1 || given.add.length + given.remove.length === 0) {
+    await cmd.writeError(`${USAGE}\n`);
+    return 1;
+  }
+  const times: { add: number[]; remove: number[] } = { add: [], remove: [] };
+  for (const kind of ['remove', 'add'] as const) {
+    for (const text of given[kind]) {
+      const t = parseChapterTime(text);
+      if (t === null) return await fail(`not a time: ${text} (seconds, m:ss or h:mm:ss)`);
+      times[kind].push(t);
+    }
+  }
+
+  const path = resolve(cmd.cwd, target);
+  const node = await cmd.sys.vfs.get(cmd.access, path).catch(() => undefined);
+  if (!node) return await fail(`${path}: file not found or unreadable`);
+  const mimetype = typeof node.attrs.mimetype === 'string' ? node.attrs.mimetype : '';
+  if (node.type !== 'file' || !mimetype.startsWith('video/')) return await fail(`${path}: not a video`);
+  if (node.attrs.sourceId) return await fail(`${path}: a version, whose chapters are its original's`);
+  if (await reportUnwritable(cmd, path, node)) return 1;
+
+  const chaptersPath = `${path}/metadata/chapters`;
+  const attrs = await readChapterNode(cmd, chaptersPath);
+  // The detector's duration is the rendition's, whose clock the cuts are on.
+  const duration = Number(attrs?.duration ?? node.attrs.duration ?? 0);
+  if (!(duration > 0)) return await fail(`${path}: its length is not known yet`);
+  const layers = editCuts(chapterLayers(attrs), times, duration);
+  if (typeof layers === 'string') return await fail(`${path}: ${layers}`);
+  if (!await writeChapters(cmd, chaptersPath, layers, duration)) return await fail(`failed to create ${chaptersPath}`);
+
+  const boundaries = standingCuts(layers);
+  if (cmd.json) await cmd.writeJSON({ ok: true, path, boundaries } satisfies FileSetChaptersAnswer);
+  else await cmd.writeLn(`${path}: ${boundaries.length + 1} chapter(s)`);
+  return 0;
+};
+
+fileSetChapters.spec = {
+  name: 'file-set-chapters',
+  effect: 'write' as const,
+  description: "Set where a video's chapters start, by hand: add, remove or move a cut",
+  args: [
+    { name: 'video', type: 'path' as const, description: 'VFS path to a video file' },
+  ],
+  flags: [
+    { name: 'add', type: 'string' as const, description: 'Start a chapter at this time (seconds, m:ss or h:mm:ss); may be given again' },
+    { name: 'remove', type: 'string' as const, description: 'Join the chapter starting at this time to the one before; may be given again' },
+  ],
+  examples: [
+    'file-set-chapters /archive/albums/Exempelalbum_1978/files/sommarfilm.avi --add 1:24',
+    'file-set-chapters /archive/albums/Exempelalbum_1978/files/sommarfilm.avi --remove 84 --add 86.5',
+  ],
+  returns: 'nothing; the chapters are written, and detect-chapters keeps them as set.',
+};
+
+export default fileSetChapters;
