@@ -95,6 +95,37 @@ Deno.test({ name: 'renditions-scan announces the files whose renditions are not 
       assertEquals([...(blind.paths ?? [])].sort(), announced.filter((path) => !path.endsWith('refused-before.mp4')));
       assertEquals(blind.unchecked, ['refusals']);
     });
+
+    await t.step('a file one of whose renditions was lost, whatever its marker says', async () => {
+      const lost = { mimetype: 'image/avif', sourceId: 'x', size: 0, lostAt: '2026-12-01T10:00:00Z' };
+      const child = async (path: string, attrs: Record<string, unknown>) => {
+        await client.exec(`mkdir -p ${path.slice(0, path.lastIndexOf('/'))} && mkfile ${path}`);
+        await vfs.update(ADMIN_ACCESS, path, { attrs });
+      };
+      const kept = '/library/kept';
+      const photos = { mimetype: 'image/jpeg', renditionsFor: photo };
+      for (const name of ['two-lost', 'whole', 'made-again', 'crop-lost', 'restored']) await media(`${kept}/${name}.jpg`, photos);
+      await child(`${kept}/two-lost.jpg/thumbnails/320x320.avif`, lost);
+      await child(`${kept}/two-lost.jpg/thumbnails/512x512.avif`, lost);
+      // Empty and never marked: a step is writing it.
+      await child(`${kept}/whole.jpg/thumbnails/320x320.avif`, { mimetype: 'image/avif', sourceId: 'x' });
+      await child(`${kept}/made-again.jpg/thumbnails/320x320.avif`, { ...lost, size: 9 });
+      await child(`${kept}/crop-lost.jpg/regions/face-0/image.avif`, lost);
+      await media(`${kept}/restored.jpg/versions/restored-1.png`, { mimetype: 'image/png', sourceId: 'x', frozen: true, restoration: { steps: [] } }, false);
+      await media(`${kept}/shot.jpg`, photos);
+      await media(`${kept}/shot.jpg/versions/shot.dng`, { mimetype: 'image/x-adobe-dng', sourceId: 'x', frozen: true }, false);
+      await child(`${kept}/shot.jpg/versions/shot.dng/thumbnails/320x320.avif`, lost);
+      await child(`${kept}/restored.jpg/versions/restored-1.png/marks.png`, lost);
+      await media(`${kept}/broken.jpg`, { ...photos, undecodable: 'no picture' });
+      await child(`${kept}/broken.jpg/thumbnails/320x320.avif`, lost);
+      await media('/home/sam/scans/lost.jpg', photos);
+      await child('/home/sam/scans/lost.jpg/thumbnails/320x320.avif', lost);
+
+      const expected = [`${kept}/restored.jpg/versions/restored-1.png`, `${kept}/shot.jpg/versions/shot.dng`, `${kept}/two-lost.jpg`];
+      assertEquals((await scan(`-n -v ${kept}`)).paths?.sort(), expected);
+      assertEquals((await scan(`-n -v ${dir}`)).paths?.filter((path) => path.startsWith(kept)), []);
+      assertEquals((await scan('-n -v')).paths?.sort(), [...announced, ...expected].sort());
+    });
   } finally {
     client.close();
     await stub.close();

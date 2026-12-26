@@ -22,6 +22,8 @@ import { generateImageLadder, type ImageLadderTarget } from '@media/image-ladder
 import { type Dims, pictureDims } from '@media/orientation';
 import { type StoryboardSpec, writeStoryboard } from '@media/storyboard';
 import { type AudioRendition, clipOf, MIN_CLIP_SECONDS, type VideoRendition, writeTranscode } from '@media/transcode';
+import { isVersion, MARKS_NAME, writeMarks } from '@media/restored-version';
+import { removeNode } from '@media/staged-output';
 import { reportUnwritable } from '@media/writable';
 
 type MediaType = 'image' | 'video' | 'audio' | 'document';
@@ -198,7 +200,11 @@ const generateDerivatives = async (cmd: Command): CmdReturn => {
   const fileAttrs = nodeInfo.attrs;
   const mimetype = typeof fileAttrs.mimetype === 'string' ? fileAttrs.mimetype : '';
 
-  if (fileAttrs.sourceId) {
+  // A version is derived too, and may have renditions of its own: a restored one made with it by
+  // `file-restore`, a camera RAW's from before it was filed under its picture. Without any it gets none.
+  const version = isVersion(fileAttrs) &&
+    (await cmd.sys.vfs.exists(cmd.access, `${inputPath}/thumbnails`) || await cmd.sys.vfs.exists(cmd.access, `${inputPath}/${MARKS_NAME}`));
+  if (fileAttrs.sourceId && !version) {
     if (verbose) await cmd.writeLn('File is itself a rendition, skipping');
     return 0;
   }
@@ -273,7 +279,8 @@ const generateDerivatives = async (cmd: Command): CmdReturn => {
   // The source's length, which decides whether it is owed a clip and a storyboard at all.
   const duration = Number(fileAttrs.duration);
 
-  const allTargets = targetsOf(table, mediaType, mimetype);
+  // A version's storyboard is its original's.
+  const allTargets = targetsOf(table, mediaType, mimetype).filter((target) => !version || target.kind !== 'storyboard');
 
   // The still pictures a source this small never needs. `contain` does not upscale, so the
   // first box the picture fits inside stores it at its own size and every larger box would
@@ -385,6 +392,20 @@ const generateDerivatives = async (cmd: Command): CmdReturn => {
       }
       failed += outputs;
       emsFailures.push(...Array.from({ length: outputs }, () => stepExitCode(error)));
+    }
+  }
+
+  // The marks of a restored picture, drawn from the mask kept beside them, when they were lost.
+  if (version && (only === undefined || only === 'still')) {
+    const marks = await cmd.sys.vfs.get(cmd.access, `${inputPath}/${MARKS_NAME}`).catch(() => undefined);
+    if (marks && !(Number(marks.attrs.size ?? 0) > 0)) {
+      try {
+        created.push(await writeMarks(cmd, inputPath, fileAttrs));
+      } catch (error) {
+        await cmd.writeError(`generate-derivatives: ${inputPath}/${MARKS_NAME}: ${error instanceof Error ? error.message : String(error)}\n`);
+        failed++;
+        emsFailures.push(stepExitCode(error));
+      }
     }
   }
 
@@ -532,10 +553,21 @@ const generateDerivatives = async (cmd: Command): CmdReturn => {
   const signature = await renditionSignature(table, KIND_OF[mediaType]);
   const madeOne = created.length > 0;
   let marked = false;
-  if (failed === 0 && (fileAttrs[RENDITIONS_FOR_ATTR] !== signature || madeOne)) {
-    const sizes = new Map((await cmd.sys.vfs.children(cmd.access, destDir).catch(() => [])).map((child) => [child.name, Number(child.node.attrs.size ?? 0)]));
+  if (failed === 0) {
+    const there = await cmd.sys.vfs.children(cmd.access, destDir).catch(() => []);
+    const sizes = new Map(there.map((child) => [child.name, Number(child.node.attrs.size ?? 0)]));
     const sheet = storyboard && storyboard.from in next ? storyboardFileName(storyboard) : undefined;
-    marked = owedNames.every((name) => (sizes.get(name) ?? 0) > 0 || name in next || unmakeable.has(name) || name === sheet);
+    const complete = owedNames.every((name) => (sizes.get(name) ?? 0) > 0 || name in next || unmakeable.has(name) || name === sheet);
+    // A version carries no marker: it is remade only when a rendition of it is lost.
+    marked = complete && !version && (fileAttrs[RENDITIONS_FOR_ATTR] !== signature || madeOne);
+    // What is still empty once everything owed is there is a lost rendition no one makes any more,
+    // such as a size the table no longer names: gone, so the scan does not find it lost for ever.
+    for (const child of complete ? there : []) {
+      if (!child.node.attrs.lostAt || Number(child.node.attrs.size ?? 0) > 0) continue;
+      const path = `${destDir}/${child.name}`;
+      const now = await cmd.sys.vfs.get(cmd.access, path).catch(() => undefined);
+      if (now?.id === child.node.id && now.attrs.lostAt) await removeNode(cmd, path, destDir);
+    }
   }
 
   const refusalsChanged = JSON.stringify(next) !== JSON.stringify(existing);

@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import type { Command } from '@ein/client';
+import { type Command, NodeNotFoundError } from '@ein/client';
 import { startStubEms } from '@ems/testing';
 import { generateImageLadder, renditionTarget, WAVEFORM_STYLE } from '@media/image-ladder';
 import { STALE_TEMP_MS } from '@media/staged-output';
@@ -37,6 +37,8 @@ const fakeCommand = (url: string, nodes: Map<string, number>, published: string[
             })),
           ),
         stat: (_a: unknown, path: string) => nodes.has(path) ? Promise.resolve({ path: `/host${path}` }) : Promise.reject(new Error('no node')),
+        // No settings files.
+        open: () => Promise.reject(new NodeNotFoundError('stub')),
         statX: (_a: unknown, path: string) => Promise.resolve({ size: nodes.get(path), mimetype: 'image/avif' }),
         update: () => Promise.resolve(),
         unlink: (_a: unknown, path: string) => Promise.resolve(nodes.delete(path)),

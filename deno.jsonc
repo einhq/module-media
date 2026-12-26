@@ -38,6 +38,7 @@
     "@media/pictures": "./lib/pictures.ts",
     "@media/probe": "./lib/probe.ts",
     "@media/rendition-marker": "./lib/rendition-marker.ts",
+    "@media/restored-version": "./lib/restored-version.ts",
     "@media/staged-output": "./lib/staged-output.ts",
     "@media/stale-scan": "./lib/stale-scan.ts",
     "@media/storyboard": "./lib/storyboard.ts",

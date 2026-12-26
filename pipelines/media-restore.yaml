@@ -13,6 +13,8 @@ trigger:
   match:
     mimetype: image/*
 
+announces: staging.category.changed
+
 steps:
   file-restore:
     command: file-restore --requested $NODE_PATH

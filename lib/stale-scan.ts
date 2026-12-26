@@ -3,7 +3,8 @@
  * `fingerprints-scan`, `text-scan`) and behind `renditions-deinterlace`: the files a query finds whose marker is missing or names
  * something no longer in force, each announced in the bulk lane, as nobody waits on a repair.
  *
- * Passed over: a rendition itself (it carries `sourceId`), a file nothing can decode, one with no
+ * Passed over: a rendition itself (it carries `sourceId`; a query with `of` may name a version, which
+ * does too), a file nothing can decode, one with no
  * bytes, a picture, video or recording whose metadata is not read yet (that is discovery's gap,
  * `media-scan`'s), one in a trash or in `/etc`, `/var` and the like, one in a folder that wants
  * none of the scan's families of processing (`processing`), and one the scan's or the query's own
@@ -24,6 +25,9 @@ const MEDIA_MIMETYPE = /^(image|video|audio)\//;
 
 /** The trees that hold no one's media. */
 const NOT_MEDIA = [ETC_PATH, VAR_PATH, USR_PATH, DEV_PATH, TEMP_PATH];
+
+/** Whether `path` lies under the tree at `root`. */
+const isWithin = (root: string, path: string): boolean => root === '/' || path.startsWith(`${root}/`) || path === root;
 
 type StaleScan = {
   /** The scan, which its facts say they came from. */
@@ -48,13 +52,18 @@ type StaleScan = {
 
 /**
  * A query of the scan: the files its conditions find, and the data the fact of the file at `path`
- * carries, or undefined for a file the query found that is current after all.
+ * carries, or undefined for a file the query found that is current after all. With `of` the
+ * conditions find something kept under a file instead, such as a rendition, and it names the file
+ * by its path, or undefined for what is not the scan's.
  */
 export type StaleQuery = {
   where: AttrCondition[];
   data: (attrs: Record<string, unknown>, path: string) => Record<string, string> | undefined | Promise<Record<string, string> | undefined>;
   /** Whether a file this query finds at the path is announced; every file when absent. */
   admits?: (path: string) => boolean;
+  of?: (path: string) => string | undefined;
+  /** Whether a fact of this query is left alone, as one whose run failed is; none when absent. */
+  leaves?: (fact: DomainEvent) => boolean;
 };
 
 type StaleScanResult = {
@@ -84,15 +93,11 @@ export const scanStale = async (cmd: Command, scan: StaleScan, queries: StaleQue
     result.examined++;
     if (scan.skip?.has(path) || isTrashPath(path) || !(Number(node.attrs.size ?? 0) > 0)) return true;
     if ((scan.admits && !scan.admits(path)) || (query.admits && !query.admits(path)) || !wantsProcessing(roots, path, scan.families)) return true;
-    if (MEDIA_MIMETYPE.test(String(node.attrs.mimetype ?? ''))) {
+    // A version's metadata is its original's.
+    if (MEDIA_MIMETYPE.test(String(node.attrs.mimetype ?? '')) && !node.attrs.sourceId) {
       const exif = await cmd.sys.vfs.get(cmd.access, `${path}/metadata/exif`).catch(() => undefined);
       if (!exif?.attrs.indexedAt) return true;
     }
-    if (scan.limit > 0 && result.announced.length >= scan.limit) {
-      result.limited = true;
-      return false;
-    }
-
     const fact: DomainEvent = {
       id: ulid(),
       type: scan.fact,
@@ -103,10 +108,23 @@ export const scanStale = async (cmd: Command, scan: StaleScan, queries: StaleQue
       lane: 'bulk',
       data: { mimetype: String(node.attrs.mimetype ?? ''), ...data },
     };
+    if (query.leaves?.(fact)) return true;
+    if (scan.limit > 0 && result.announced.length >= scan.limit) {
+      result.limited = true;
+      return false;
+    }
     if (events) await events.write(encoder.encode(JSON.stringify(fact) + '\n'));
     result.announced.push(path);
     if (scan.verbose && !cmd.json) await cmd.writeLn(`${fact.type} ${path}`);
     return true;
+  };
+
+  /** The file at `path` that a query's `of` named; undefined when it is one the scan passes over. */
+  const fileOf = async (path: string | undefined) => {
+    if (path === undefined || seen.has(path)) return undefined;
+    if (!isWithin(scan.root, path) || NOT_MEDIA.some((tree) => isWithin(tree, path))) return undefined;
+    const node = await cmd.sys.vfs.get(cmd.access, path).catch(() => undefined);
+    return node?.type === 'file' && !node.attrs[UNDECODABLE_ATTR] ? { path, node } : undefined;
   };
 
   try {
@@ -115,16 +133,19 @@ export const scanStale = async (cmd: Command, scan: StaleScan, queries: StaleQue
       do {
         const page = await cmd.sys.vfs.query(cmd.access, {
           types: ['file'],
-          where: [...query.where, { ref: 'sourceId', op: 'missing' }, { ref: UNDECODABLE_ATTR, op: 'missing' }],
-          ...(scan.root === '/' ? {} : { within: scan.root }),
+          where: query.of ? query.where : [...query.where, { ref: 'sourceId', op: 'missing' }, { ref: UNDECODABLE_ATTR, op: 'missing' }],
+          // What is under a file is within no folder, so its file's path is looked at below.
+          ...(scan.root === '/' || query.of ? {} : { within: scan.root }),
           notWithin: NOT_MEDIA,
           after,
           limit: PAGE,
         });
         for (const hit of page) {
           if (cmd.interrupted) return result;
-          const data = await query.data(hit.node.attrs, hit.absPath);
-          if (data !== undefined && !await consider(hit.absPath, hit.node, data, query)) return result;
+          const file = query.of ? await fileOf(query.of(hit.absPath)) : { path: hit.absPath, node: hit.node };
+          if (!file) continue;
+          const data = await query.data(file.node.attrs, file.path);
+          if (data !== undefined && !await consider(file.path, file.node, data, query)) return result;
         }
         after = page.length === PAGE ? { value: page[page.length - 1].sortValue, id: page[page.length - 1].id } : undefined;
       } while (after);

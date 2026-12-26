@@ -120,6 +120,21 @@ Deno.test({
       assertEquals((await vfs.get(ADMIN_ACCESS, '/library/scans/print.jpg')).attrs.sha256, original.attrs.sha256);
     });
 
+    await t.step("a version's lost renditions and marks are made again, and it gets no marker", async () => {
+      const path = '/library/scans/print.jpg/versions/restored-1.png';
+      // The stand-in writes words, which the version was typed by.
+      await vfs.update(ADMIN_ACCESS, path, { attrs: { mimetype: 'image/png' } });
+      const thumbnail = `${path}/thumbnails/${(await vfs.children(ADMIN_ACCESS, `${path}/thumbnails`))[0].name}`;
+      for (const lost of [thumbnail, `${path}/marks.png`]) await vfs.update(ADMIN_ACCESS, lost, { attrs: { size: 0, sha256: null, lostAt: '2026-12-01T10:00:00Z' } });
+      const again = await client.execJson<{ created: string[]; marked: boolean }>(`${env} JSON_OUTPUT=1 generate-derivatives ${path} --only still`);
+      assertEquals([again.created.sort(), again.marked], [[thumbnail, `${path}/marks.png`].sort(), false]);
+      for (const made of [thumbnail, `${path}/marks.png`]) {
+        const { attrs } = await vfs.get(ADMIN_ACCESS, made);
+        assertEquals([Number(attrs.size) > 0, attrs.lostAt], [true, undefined]);
+      }
+      assertEquals((await vfs.get(ADMIN_ACCESS, path)).attrs.renditionsFor, undefined);
+    });
+
     await t.step('a second restoration is a version of its own; one step alone keeps no mask', async () => {
       calls.length = 0;
       const answer = await restore('/library/scans/print.jpg --grain 0.5');

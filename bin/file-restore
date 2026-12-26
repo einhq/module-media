@@ -22,6 +22,7 @@ import type { FileRestoreAnswer, FileRestoreQueueAnswer, Restoration, Restoratio
 import { RESTORABLE } from '@media/damage';
 import { generateImageLadder } from '@media/image-ladder';
 import { isAnamorphic, normalizeAngle, normalizeMirror, pictureDims, sarForRaster } from '@media/orientation';
+import { MARKS_NAME, MASK_NAME, writeMarks } from '@media/restored-version';
 import { removeNode, sweepStaleTemps, syncNonEmpty } from '@media/staged-output';
 import { clipOf, MIN_CLIP_SECONDS, writeTranscode } from '@media/transcode';
 
@@ -65,7 +66,6 @@ import { clipOf, MIN_CLIP_SECONDS, writeTranscode } from '@media/transcode';
  */
 
 const TEMP_PREFIX = '.tmprestore-';
-const MARKS_EDGE = 1600;
 /** The longest side EMS enlarges (`image.upscale`). */
 const ENLARGE_MAX_SIDE = 2048;
 /** A restored video's AV1 quality and sound, finer than a web rendition's: it is kept, and its renditions are made from it. */
@@ -291,20 +291,13 @@ const restoreFile = async (cmd: Command, inputPath: string, node: Node, steps: S
 
     const answer: FileRestoreAnswer = { path, name, restoration };
     if (mask) {
-      await cmd.sys.vfs.rename(cmd.access, dir, basename(mask), path, 'mask.png', { failIfExists: true });
+      await cmd.sys.vfs.rename(cmd.access, dir, basename(mask), path, MASK_NAME, { failIfExists: true });
       temps.splice(temps.indexOf(mask), 1);
-      answer.mask = `${path}/mask.png`;
+      answer.mask = `${path}/${MASK_NAME}`;
       await cmd.sys.vfs.update(cmd.access, answer.mask, { attrs: { sourceId: version.id, frozen: true } });
       // The marks in the display frame, as the page lays them over the original.
-      answer.marks = `${path}/marks.png`;
-      await cmd.sys.vfs.create(cmd.access, 'file', path, 'marks.png', { attrs: { sourceId: version.id } });
-      await renditions(cmd, answer.mask, {
-        mimetype: 'image/png',
-        angle,
-        mirror,
-        targets: [{ output: answer.marks, format: 'png', box: { width: MARKS_EDGE, height: MARKS_EDGE }, fit: 'contain' }],
-      });
-      await syncNonEmpty(cmd, answer.marks, 'marks');
+      await cmd.sys.vfs.create(cmd.access, 'file', path, MARKS_NAME, { attrs: { sourceId: version.id } });
+      answer.marks = await writeMarks(cmd, path, { angle, mirror });
     }
 
     // The version's own renditions, so a page shows it as it shows the file.

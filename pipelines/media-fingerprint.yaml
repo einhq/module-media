@@ -23,6 +23,10 @@ triggers:
     skipIfAttr: undecodable
     priority: 5
 
+announces:
+  - media.duplicates.stale
+  - media.album.members-changed
+
 steps:
   fingerprint:
     command: compute-fingerprint $NODE_PATH

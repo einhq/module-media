@@ -167,6 +167,14 @@ service runs it every hour. A changed table changes the
 signature of the kinds it touched and no other, so editing `/etc/renditions.yaml` reopens
 those files within the hour; the files no role names any more stay until `regenerate --prune`.
 
+**A rendition whose bytes are gone is made again.** Core's `volatile-check` leaves such a file empty and
+marked `lostAt`, and `renditions-scan` also announces, whatever the marker says, every file with one
+under its `thumbnails/`, and a restored version with its `marks.png` lost. `generate-derivatives` then
+makes what is empty, removes a lost file nothing makes any more, and writes the marker anew. A version
+(`isVersion` in `@media/restored-version`) is a file with a `sourceId` that may have renditions of its own:
+a restored one, or a camera RAW's from before it was filed under its picture. Only what it lost is announced,
+which the pipelines take although it is derived (`allowDerived`), and it gets no marker, chapter or storyboard.
+
 **A video's chapters (`metadata/chapters`).** `detect-chapters`, a step of `media-transcode` after
 the transcode, asks EMS where the `playback` rendition cuts from one shot to the next (`video.shots`:
 TransNetV2 over every frame at 48×27, and its rules — a peak over 0.6, leader as a gap, a lasting

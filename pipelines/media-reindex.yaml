@@ -16,6 +16,10 @@ description: Read the metadata again of a file whose bytes changed
 trigger:
   on: media.file.content-changed
 
+announces:
+  - media.metadata.extracted
+  - staging.category.changed
+
 steps:
   exif-extract:
     command: exif-extract -f $NODE_PATH

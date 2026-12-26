@@ -21,7 +21,8 @@ updates until someone changes them, made by `generate-derivatives` in the pipeli
 with a video's storyboard and chapters (`detect-chapters`), and a document's first page and the PDF
 a Word, OpenDocument or RTF file is converted to. A file that has all of them is marked with
 the table they were made by, and the `renditions-heal` service runs `renditions-scan` every hour,
-which announces the files whose mark is missing or names another table. `regenerate` makes them
+which announces the files whose mark is missing or names another table, and those with a rendition
+whose bytes are gone. `regenerate` makes them
 again under a folder. [architecture/renditions.md](architecture/renditions.md) says how.
 
 The picture vectors of every photo and video in a folder that wants them (`picture-vectors`), for

@@ -22,7 +22,7 @@ export type Storyboard = { name: string; sha256: string; interval: number; count
 /** What `detect-chapters` says of one file: the cuts it found, or why it looked for none. */
 export type DetectChaptersAnswer = {
   path: string;
-  skipped?: 'not-video' | 'undecodable' | 'detected' | 'no-rendition' | 'unreadable';
+  skipped?: 'not-video' | 'version' | 'undecodable' | 'detected' | 'no-rendition' | 'unreadable';
   boundaries?: { t: number; score: number | null; kind: 'cut' | 'leader' }[];
   detectedBy?: string;
 };
@@ -62,6 +62,20 @@ export type RenditionsDeinterlaceAnswer = {
   /** Whether anything was written. */
   applied: boolean;
   /** The videos announced, with `-v`. */
+  paths?: string[];
+};
+
+/** `keyframes-repair`: the videos with fewer keyframes in their fingerprints or picture vectors than EMS takes of one. */
+export type KeyframesRepairAnswer = {
+  /** Videos short of a keyframe. */
+  short: number;
+  /** Of those, the ones that have every keyframe after being made again. */
+  repaired: number;
+  /** Of those, the ones that could not be made again. */
+  failed: number;
+  /** Whether anything was made again. */
+  applied: boolean;
+  /** The videos short of a keyframe, with `-v`. */
   paths?: string[];
 };
 

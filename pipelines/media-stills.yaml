@@ -24,6 +24,8 @@ triggers:
   # pictures it lacks are made, and the file is marked once it has them all.
   - on: media.renditions.stale
     wants: renditions
+    # A version whose own renditions were lost is announced too.
+    allowDerived: true
     skipIfAttr: undecodable
 
   # An interlaced video whose poster frames were made without deinterlacing it
@@ -58,6 +60,10 @@ triggers:
         - application/rtf
   - <<: *document
     event: moved
+
+announces:
+  - media.renditions.made
+  - staging.category.changed
 
 steps:
   stills:

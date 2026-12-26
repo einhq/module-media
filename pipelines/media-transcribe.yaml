@@ -34,6 +34,10 @@ triggers:
     skipIfAttr: undecodable
     priority: 10
 
+announces:
+  - media.transcript.generated
+  - staging.category.changed
+
 steps:
   transcribe-file:
     command: transcribe-file $FORCE $NODE_PATH

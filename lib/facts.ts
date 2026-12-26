@@ -10,8 +10,8 @@ export const RENDITION_FACTS = {
    */
   made: 'media.renditions.made',
   /**
-   * A file's renditions are missing or were made by another rendition table, or a rendition was
-   * refused under a CPU budget EMS no longer runs.
+   * A file's renditions are missing, were lost or were made by another rendition table, or a
+   * rendition was refused under a CPU budget EMS no longer runs.
    */
   stale: 'media.renditions.stale',
   /** An interlaced video's renditions were made without deinterlacing it, and show its combs. */

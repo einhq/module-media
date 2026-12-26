@@ -44,6 +44,6 @@ export const syncNonEmpty = async (cmd: Command, path: string, label: string): P
   const stat = await cmd.sys.vfs.statX(cmd.access, path) as { size?: number; sha256?: string; mimetype?: string };
   if (!(Number(stat.size) > 0)) throw new Error(`${label} wrote no bytes`);
   await cmd.sys.vfs.update(cmd.access, path, {
-    attrs: { size: stat.size, sha256: stat.sha256, mimetype: stat.mimetype },
+    attrs: { size: stat.size, sha256: stat.sha256, mimetype: stat.mimetype, lostAt: null, lostSize: null },
   });
 };

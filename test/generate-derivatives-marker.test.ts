@@ -117,6 +117,47 @@ Deno.test({
       assertEquals(after.for, before.for);
       assertNotEquals(after.at, before.at);
     });
+
+    await t.step('a lost rendition is made again, the others kept, and one nothing makes any more goes', async () => {
+      const photo = `${LIBRARY}/m/photo.jpg`;
+      const lose = async (path: string) => await vfs.update(ADMIN_ACCESS, path, { attrs: { size: 0, sha256: null, lostAt: '2026-12-01T10:00:00Z' } });
+      const small = `${photo}/thumbnails/320x320.avif`;
+      const old = `${photo}/thumbnails/111x111.avif`;
+      await client.exec(`mkfile ${old}`);
+      for (const path of [small, old]) await lose(path);
+      const before = await marker(photo);
+      const again = await run(photo, '--only still');
+      assertEquals([again.created, again.marked], [[small], true]);
+      assertNotEquals((await marker(photo)).at, before.at);
+      const { attrs } = await vfs.get(ADMIN_ACCESS, small);
+      assertEquals([Number(attrs.size) > 0, attrs.lostAt], [true, undefined]);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, old), false);
+
+      // A camera RAW filed under its picture with the renditions it had, and one with none.
+      const raw = `${photo}/versions/photo.dng`;
+      await client.exec(
+        `mkdir -p ${photo}/versions && mkfile ${raw} && mkfile ${photo}/versions/other.dng && mkdir -p ${raw}/thumbnails && mkfile ${raw}/thumbnails/320x320.avif`,
+      );
+      const { attrs: of } = await vfs.get(ADMIN_ACCESS, photo);
+      for (const name of ['photo.dng', 'other.dng']) {
+        await vfs.update(ADMIN_ACCESS, `${photo}/versions/${name}`, {
+          attrs: { mimetype: 'image/x-adobe-dng', size: 9, width: of.width, height: of.height, sourceId: 'x', frozen: true },
+        });
+      }
+      await lose(`${raw}/thumbnails/320x320.avif`);
+      assertEquals((await run(raw, '--only still')).created.includes(`${raw}/thumbnails/320x320.avif`), true);
+      assertEquals((await vfs.get(ADMIN_ACCESS, raw)).attrs.renditionsFor, undefined);
+      await client.exec(`CFG_EMS_URL=${stub.url} generate-derivatives ${photo}/versions/other.dng`);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, `${photo}/versions/other.dng/thumbnails`), false);
+
+      // The refused rendition has no node of its own to begin with; a lost one goes too.
+      const video = `${LIBRARY}/m/clip.mp4`;
+      const playback = `${video}/thumbnails/1920x1080.mp4`;
+      await client.exec(`mkfile ${playback}`);
+      await lose(playback);
+      assertEquals((await run(video, '--only transcode')).created, []);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, playback), false);
+    });
   } finally {
     client.close();
     await stub.close();

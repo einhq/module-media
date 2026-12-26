@@ -10,7 +10,8 @@
  * rendition pipelines take: they make what is missing and mark the file. A changed table changes
  * the signature of the kinds it changed, so the next scan reopens those files and no others. A
  * file with a rendition refused under a CPU budget EMS no longer runs is announced too, so the
- * refused rendition is tried again.
+ * refused rendition is tried again, and so is one with a rendition whose bytes were lost: core's
+ * `volatile-check` empties such a rendition and marks it `lostAt`, whatever the file's marker says.
  *
  * What it passes over is `@media/stale-scan`'s, and a folder that does not want renditions
  * (`processing`).
@@ -28,8 +29,9 @@ import type { RenditionsScanAnswer } from '@media/api';
 import { RENDITION_FACTS } from '@media/facts';
 import { isTextReadPath } from '@media/file-rules';
 import { refusalsOf, RENDITIONS_FOR_ATTR, renditionSignature, TRANSCODE_REFUSED_ATTR } from '@media/rendition-marker';
+import { isVersion } from '@media/restored-version';
 import { scanStale, type StaleQuery } from '@media/stale-scan';
-import { allWait, factsWaiting } from '@media/waiting';
+import { allWait, factsWaiting, failedAlike } from '@media/waiting';
 
 /** The mimetypes of each kind of the table: a media kind's by its prefix, a document's one by one. */
 const MIMETYPES: Record<RenditionKind, AttrCondition[]> = {
@@ -38,6 +40,9 @@ const MIMETYPES: Record<RenditionKind, AttrCondition[]> = {
   audio: [{ ref: 'mimetype', op: 'prefix', value: 'audio/' }],
   document: RENDERED_DOCUMENT_MIMETYPES.map((mimetype) => ({ ref: 'mimetype', op: 'eq', value: mimetype })),
 };
+
+/** The file or the version a rendition, or a restored version's marks, is of: what `generate-derivatives` makes again. */
+const RENDERED = /^(.+)\/(?:thumbnails\/[^/]+|marks\.png)$/;
 
 /** Facts one run announces at most, unless `--limit` says otherwise. */
 const DEFAULT_LIMIT = 1000;
@@ -97,6 +102,17 @@ const renditionsScan = async (cmd: Command): CmdReturn => {
       ...(kind === 'document' ? { admits: isTextReadPath } : {}),
     }))
   );
+  // A file one of whose renditions was lost: what is left of them is kept, and the lost one is made.
+  const failed = await failedAlike(cmd, 'renditions-scan');
+  queries.push({
+    leaves: failed,
+    where: [{ ref: 'lostAt', op: 'exists' }, { ref: 'size', op: 'eq', value: 0 }],
+    of: (path) => RENDERED.exec(path)?.[1],
+    data: (attrs) => {
+      const kind = attrs.sourceId && !isVersion(attrs) ? undefined : kindOf(attrs);
+      return kind ? { renditionsFor: marked(attrs), expected: signatures.get(kind)! } : undefined;
+    },
+  });
   // A marked file whose refusal was recorded under another budget: the rendition may be made now.
   if (budget !== undefined) {
     queries.push({
@@ -130,7 +146,7 @@ renditionsScan.spec = {
   name: 'renditions-scan',
   effect: 'write' as const,
   description:
-    'Announce every file whose renditions are not those the rendition table names now: its marker is missing or names another table, or a rendition was refused under a CPU budget EMS no longer runs',
+    'Announce every file whose renditions are not those the rendition table names now: its marker is missing or names another table, a rendition was lost, or one was refused under a CPU budget EMS no longer runs',
   args: [
     { name: 'path', type: 'path' as const, optional: true, description: 'The tree to look in (default /)' },
   ],

@@ -21,6 +21,10 @@ trigger:
   on: media.file.discovered
   skipIfExists: $NODE_PATH/metadata/exif
 
+announces:
+  - media.metadata.extracted
+  - staging.category.changed
+
 steps:
   exif-extract:
     command: exif-extract $NODE_PATH

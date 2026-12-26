@@ -30,6 +30,8 @@ triggers:
   # transcodes it lacks are made, and the file is marked once it has them all.
   - on: media.renditions.stale
     wants: renditions
+    # A version whose own renditions were lost is announced too.
+    allowDerived: true
     match:
       mimetype: [video/*, audio/*]
     skipIfAttr: undecodable
@@ -52,6 +54,10 @@ triggers:
     skipIfAttr: undecodable
     vars:
       FORCE: -f
+
+announces:
+  - media.renditions.made
+  - staging.category.changed
 
 steps:
   transcode:

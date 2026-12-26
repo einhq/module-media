@@ -94,6 +94,7 @@ const detectChapters = async (cmd: Command): CmdReturn => {
 
   const mimetype = typeof node.attrs.mimetype === 'string' ? node.attrs.mimetype : '';
   if (!mimetype.startsWith('video/')) return await answer({ path: inputPath, skipped: 'not-video' }, `${inputPath}: not a video`);
+  if (node.attrs.sourceId) return await answer({ path: inputPath, skipped: 'version' }, `${inputPath}: a version, whose chapters are its original's`);
   const undecodable = node.attrs[UNDECODABLE_ATTR];
   if (!force && typeof undecodable === 'string' && undecodable) {
     return await answer({ path: inputPath, skipped: 'undecodable' }, `${inputPath}: cannot be decoded (${undecodable})`);

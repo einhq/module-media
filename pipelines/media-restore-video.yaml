@@ -12,6 +12,8 @@ trigger:
   match:
     mimetype: video/*
 
+announces: staging.category.changed
+
 steps:
   file-restore:
     command: file-restore --requested $NODE_PATH

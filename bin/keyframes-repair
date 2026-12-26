@@ -1,0 +1,152 @@
+#!ts
+/**
+ * keyframes-repair — make a video's fingerprints and picture vectors again where one of its keyframes
+ * is missing.
+ *
+ * EMS takes VIDEO_KEYFRAMES frames of a video for its fingerprints and as many for its picture
+ * vectors. EMS 0.6.6 to 0.6.11 lost the first of them where the graphics card failed on it, an XviD
+ * AVI's above all. This finds the videos with fewer, and runs `compute-fingerprint -f` and
+ * `embed-picture -f` on what is short, one video at a time.
+ *
+ * It says what it would do; `--apply` makes them. A video with all its keyframes is done, so a run
+ * that was stopped goes on where it was, making again the vectors it was stopped in the middle of.
+ * One that EMS gives no more keyframes of stays short, and each run makes it again. Passed over: a
+ * video shorter than MIN_SECONDS, which may have too few pictures for a keyframe from each part, one
+ * nothing can decode and one in a trash.
+ */
+
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags, shq, STEP_EXIT_TEMPORARY } from '@ein/client';
+import { isTrashPath } from '@ein/paths';
+import { apiAtLeast, health } from '@ems/client';
+import { resolve } from '@std/path';
+import type { KeyframesRepairAnswer } from '@media/api';
+import { FINGERPRINT_TYPES } from '@media/fingerprints';
+import { PICTURE_DIR, PICTURE_VECTORS_BY_ATTR } from '@media/pictures';
+import { UNDECODABLE_ATTR } from '@media/probe';
+
+/** The keyframes EMS takes of a video, for its fingerprints and for its picture vectors. */
+const VIDEO_KEYFRAMES = 8;
+
+/** A video shorter than this may give fewer keyframes with nothing lost. */
+const MIN_SECONDS = 2;
+
+/** The first EMS release that reads a frame the graphics card fails on with the processor. */
+const EMS_READS_EVERY_KEYFRAME = '0.6.12';
+
+/** Files one query page returns. */
+const PAGE = 500;
+
+const keyframesRepair = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, { boolean: ['apply', 'verbose'], alias: { v: 'verbose' }, unknown: collectUnknownFlags(unknown) });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+
+  const apply = Boolean(flags.apply);
+  const verbose = Boolean(flags.verbose);
+  const root = flags._.length > 0 ? resolve(cmd.cwd, String(flags._[0])) : '/';
+
+  if (apply) {
+    const ems = await health(cmd);
+    if (!ems) {
+      await cmd.writeError('keyframes-repair: the media service is not answering\n');
+      return STEP_EXIT_TEMPORARY;
+    }
+    if (!apiAtLeast(ems.api, EMS_READS_EVERY_KEYFRAME)) {
+      await cmd.writeError(`keyframes-repair: the media service is ${ems.api}, and only ${EMS_READS_EVERY_KEYFRAME} or later finds every keyframe: update it first\n`);
+      return 1;
+    }
+  }
+
+  const vfs = cmd.sys.vfs;
+  const names = async (path: string) => (await vfs.children(cmd.access, path).catch(() => [])).map((child) => child.name);
+  /** The commands that make again what the video is short of; none for prints or vectors never made, which is their scan's gap. */
+  const owed = async (path: string, vectorsBy: unknown): Promise<string[]> => {
+    const prints = (await names(`${path}/metadata`)).filter((name) => name.startsWith(FINGERPRINT_TYPES.video)).length;
+    const pictures = await vfs.get(cmd.access, `${path}/metadata/${PICTURE_DIR}`).catch(() => undefined);
+    const vectors = pictures ? (await names(`${path}/metadata/${PICTURE_DIR}`)).length : 0;
+    // Stopped halfway, `embed-picture -f` leaves a directory without `embeddedBy`, or none beside the file's marker.
+    const halfway = pictures ? !pictures.attrs.embeddedBy : Boolean(vectorsBy);
+    return [
+      ...(prints > 0 && prints < VIDEO_KEYFRAMES ? ['compute-fingerprint'] : []),
+      ...(halfway || (vectors > 0 && vectors < VIDEO_KEYFRAMES) ? ['embed-picture'] : []),
+    ];
+  };
+
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  let repaired = 0;
+  let failed = 0;
+  let waits = false;
+  let after: { value: string | null; id: string } | undefined;
+  do {
+    const page = await vfs.query(cmd.access, {
+      types: ['file'],
+      where: [
+        { ref: 'mimetype', op: 'prefix', value: 'video/' },
+        { ref: 'sourceId', op: 'missing' },
+        { ref: UNDECODABLE_ATTR, op: 'missing' },
+      ],
+      ...(root === '/' ? {} : { within: root }),
+      after,
+      limit: PAGE,
+    });
+    for (const { absPath: path, node } of page) {
+      if (cmd.interrupted || waits) break;
+      // A video linked into two albums is one video.
+      if (seen.has(node.id) || isTrashPath(path) || !(Number(node.attrs.duration) >= MIN_SECONDS)) continue;
+      seen.add(node.id);
+      const commands = await owed(path, node.attrs[PICTURE_VECTORS_BY_ATTR]);
+      if (commands.length === 0) continue;
+      paths.push(path);
+      if (verbose && !cmd.json) await cmd.writeLn(path);
+      if (!apply) continue;
+      let ok = true;
+      for (const command of commands) {
+        const made = await cmd.execute(`${command} -f ${shq(path)}`);
+        if (cmd.interrupted) break;
+        if (made.code === 0) continue;
+        ok = false;
+        waits = made.code === STEP_EXIT_TEMPORARY;
+        await cmd.writeError(`keyframes-repair: ${path}: ${made.stderr.trim() || `${command} failed with exit code ${made.code}`}\n`);
+        if (waits) break;
+      }
+      if (cmd.interrupted) break;
+      if (!ok) failed++;
+      else if ((await owed(path, node.attrs[PICTURE_VECTORS_BY_ATTR])).length === 0) repaired++;
+    }
+    after = page.length === PAGE && !cmd.interrupted && !waits ? { value: page[page.length - 1].sortValue, id: page[page.length - 1].id } : undefined;
+  } while (after);
+
+  const answer: KeyframesRepairAnswer = { short: paths.length, repaired, failed, applied: apply, ...(verbose ? { paths } : {}) };
+  if (cmd.json) await cmd.writeJSON(answer satisfies KeyframesRepairAnswer);
+  else {
+    await cmd.writeLn(
+      `keyframes-repair: ${answer.short} video(s) short of a keyframe${
+        apply
+          ? `, ${repaired} made whole${failed ? `, ${failed} failed` : ''}${answer.short > repaired + failed ? `, ${answer.short - repaired - failed} still short` : ''}`
+          : '; run it with --apply to make them again'
+      }`,
+    );
+  }
+  // EMS stopped answering: the rest is for a later run.
+  if (waits) return STEP_EXIT_TEMPORARY;
+  return failed > 0 ? 1 : 0;
+};
+
+keyframesRepair.spec = {
+  name: 'keyframes-repair',
+  effect: 'read' as const,
+  description: 'Find the videos whose fingerprints or picture vectors lack a keyframe the graphics card failed on, and make those again',
+  args: [
+    { name: 'path', type: 'path' as const, optional: true, description: 'The tree to look in (default /)' },
+  ],
+  flags: [
+    { name: 'apply', writes: true, type: 'bool' as const, description: 'Make the fingerprints and picture vectors again (default is to say how many videos)' },
+    { name: 'v', type: 'bool' as const, description: 'Name each video short of a keyframe' },
+  ],
+  examples: ['keyframes-repair', 'keyframes-repair --apply', 'keyframes-repair -v /archive/albums/Exempelalbum_2019'],
+  returns: 'how many videos are short of a keyframe, and how many of those have every one after being made again.',
+};
+
+export default keyframesRepair;

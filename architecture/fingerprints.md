@@ -23,6 +23,10 @@ for the pictures, videos and recordings with no marker, passed over as the other
 that work waits. `compute-fingerprint` marks a file whose prints are all there and fingerprints the
 others.
 
+A video has eight prints and eight picture vectors, one a keyframe. EMS 0.6.6 to 0.6.11 lost the first where
+the graphics card failed on it, and the marker does not tell: `keyframes-repair` finds the videos of two
+seconds or more with fewer, and with `--apply` makes those prints and vectors again. Nothing runs it by itself.
+
 **Reading them.** A reader waits for the marker: the write of `fingerprintedAt` is the moment a
 file's prints are all there. The pictures' and videos' are found near each other by the embedding
 index (`vfs.findSimilar` on `sscd-image` or `sscd-video`), a recording's by `matchChromaprints`.
